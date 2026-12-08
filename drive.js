@@ -117,17 +117,37 @@
   const byKey = () => Object.fromEntries(D.folders.map((f) => [f.name, f]));
   const saveData = () => LS.set('data', D);
 
+  // Finding the library. Drive for desktop keeps the name a backed-up folder had when backup began
+  // (e.g. the laptop's "My ortho cases" can show up in Drive as "Ortho cases - short"), so the name is
+  // only one clue: the names file the laptop app writes there, and the case folders themselves, are others.
+  const CASE_DIR = /^\d{4}\.\d{1,2}\.\d{1,2}\s*-/;
+  const folderMeta = (id) => g(`/drive/v3/files/${id}`, { query: { fields: 'id,name,mimeType,parents,trashed' } }).catch(() => null);
   async function findRoot() {
+    const cands = new Map(); // id -> name
+    const add = (f) => { if (f && f.mimeType === FOLDER_MIME && !f.trashed) cands.set(f.id, f.name); };
     const want = CFG.folderName.trim().toLowerCase();
-    const cands = (await listAll(`name contains '${escQ(CFG.folderName)}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
-      'id,name,modifiedTime')).filter((f) => f.name.trim().toLowerCase() === want);
-    if (cands.length <= 1) return cands[0] ? { id: cands[0].id, name: cands[0].name } : null;
-    let best = null, most = -1; // several with that name: take the one holding the most case folders
-    for (const c of cands) {
-      const n = (await listAll(`'${c.id}' in parents and mimeType = '${FOLDER_MIME}' and trashed = false`, 'id')).length;
-      if (n > most) { most = n; best = c; }
+    const named = (await listAll(`name contains '${escQ(CFG.folderName)}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
+      'id,name,mimeType')).filter((f) => f.name.trim().toLowerCase() === want);
+    named.forEach(add);
+    const shared = await listAll(`name = '${NAMES_FILE}' and trashed = false`, 'id,parents');
+    for (const pid of new Set(shared.flatMap((f) => f.parents || []))) if (!cands.has(pid)) add(await folderMeta(pid));
+    if (!cands.size) { // last resort: the folder that holds case folders with an ID photo
+      const r = await g('/drive/v3/files', { query: { q: `(name = 'id.jpg' or name = 'id.jpeg' or name = 'id.png') and trashed = false`,
+        fields: 'files(parents)', pageSize: '40', spaces: 'drive' } });
+      const seen = new Set();
+      for (const cid of [...new Set((r.files || []).flatMap((f) => f.parents || []))].slice(0, 10)) {
+        const c = await folderMeta(cid);
+        if (!c || !CASE_DIR.test(c.name)) continue;
+        for (const p of c.parents || []) if (!seen.has(p)) { seen.add(p); add(await folderMeta(p)); }
+      }
     }
-    return { id: best.id, name: best.name };
+    let best = null, most = 0; // take the one holding the most case folders
+    for (const [id, name] of cands) {
+      const n = (await listAll(`'${id}' in parents and mimeType = '${FOLDER_MIME}' and trashed = false`, 'name'))
+        .filter((f) => CASE_DIR.test(f.name)).length;
+      if (n > most) { most = n; best = { id, name }; }
+    }
+    return best || (named[0] ? { id: named[0].id, name: named[0].name } : null);
   }
 
   async function refresh() {
@@ -801,7 +821,8 @@
     },
     notFoundHtml() {
       return `<div class="empty"><img src="img/logo-mark.png" alt=""><h3>“${escH(CFG.folderName)}” not found</h3>
-        <p>No folder with this name in your Google Drive.<br>Check that Google Drive on your laptop backs up the Desktop folder, then try again.</p>
+        <p>No case folders found in this Google Drive.<br>Check that you signed in with the account your laptop backs up to,
+        and that Google Drive on the laptop backs up the cases folder, then try again.</p>
         <button class="btn" onclick="MocBackend.retry()">Try again</button></div>`;
     },
     async retry() { D.root = null; await refresh(); window.loadMeta && await window.loadMeta(); window.renderHome && window.renderHome(); },
