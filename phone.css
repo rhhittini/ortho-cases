@@ -1,0 +1,27 @@
+/* My Ortho Cases — phone edition extras (on top of the shared app.css) */
+
+/* sign-in / loading screen */
+.gate { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  background: linear-gradient(160deg, var(--brand-700), var(--brand-900)); }
+.gate-card { width: min(100%, 380px); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg);
+  padding: 30px 24px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.gate-logo { width: 54px; height: auto; margin-bottom: 12px; }
+.gate h1 { margin: 0; font-size: 22px; font-weight: 700; color: var(--brand-800); }
+.gate p { margin: 6px 0 20px; color: var(--text-2); font-size: 14.5px; }
+.gate .spin { color: var(--brand); margin-bottom: 6px; }
+.gate-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 50px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: #fff; font-weight: 600; font-size: 16px;
+  color: var(--text); cursor: pointer; box-shadow: var(--shadow-sm); }
+.gate-btn:active { background: var(--surface-2); }
+.gate-msg { margin-top: 12px; color: var(--danger); font-size: 14px; }
+.gate-note { margin-top: 16px; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.gate-foot { color: rgba(255, 255, 255, .6); font-size: 12px; letter-spacing: .04em; }
+
+/* safe areas on phones with a notch */
+.phone .hero-inner { padding-top: max(14px, env(safe-area-inset-top)); }
+.phone .topbar { padding-top: env(safe-area-inset-top); }
+.phone .toolbar { top: max(6px, env(safe-area-inset-top)); }
+
+/* videos open in the Drive app */
+.vp .msg .v-poster { max-width: min(80vw, 420px); max-height: 46vh; border-radius: 12px; opacity: .9; }
