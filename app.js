@@ -275,6 +275,20 @@ function presets() {
   return list;
 }
 
+// On phones the search bar is one line; dates, quick ranges and the layout switch open below it
+// when the search box or the filter button is tapped, and close again on a tap anywhere else.
+const COMPACT = matchMedia('(max-width: 760px)');
+function setToolbarOpen(open) {
+  const tb = $('.toolbar');
+  if (!tb) return;
+  tb.classList.toggle('open', open);
+  $('#tb-toggle')?.setAttribute('aria-expanded', String(open));
+}
+document.addEventListener('pointerdown', (e) => {
+  const tb = $('.toolbar.open');
+  if (tb && !tb.contains(e.target)) setToolbarOpen(false);
+});
+
 function renderHome() {
   document.title = 'My Ortho Cases';
   const app = $('#app');
@@ -284,8 +298,11 @@ function renderHome() {
       <div class="hero-bg"></div><div class="hero-photo"></div>
       <div class="hero-inner">
         <div class="hero-top">
-          <img class="hero-logo" src="img/logo-horizontal-white.png" alt="Dr. Rafat Hittini — Orthopedic Surgery">
-          <div class="hero-tag">Stronger bones<br>Better movement</div>
+          <img class="hero-logo" src="img/logo-hero-white.png" alt="Dr. Rafat Hittini — Orthopedic Surgery">
+          <div class="hero-me">
+            <div class="hero-tag">Stronger bones<br>Better movement</div>
+            <img class="hero-face" src="img/doctor.png" alt="Dr. Rafat Hittini">
+          </div>
         </div>
         <div class="hero-main">
           <div>
@@ -305,18 +322,21 @@ function renderHome() {
       <div class="toolbar" role="search">
         <div class="search">
           ${icon('search')}
-          <input id="q" type="search" placeholder="Search patient name (عربي), ID, or procedure…" autocomplete="off" spellcheck="false" value="${esc(S.f.q)}">
+          <input id="q" type="search" placeholder="${COMPACT.matches ? 'Name, ID or procedure' :'Search patient name (عربي), ID, or procedure…'}" autocomplete="off" spellcheck="false" value="${esc(S.f.q)}">
           <kbd id="q-kbd">/</kbd>
         </div>
-        <div class="dates">
-          <label>${icon('calendar', 'sm')} From <input id="from" type="date" value="${esc(S.f.from)}"></label>
-          <label>To <input id="to" type="date" value="${esc(S.f.to)}"></label>
-        </div>
-        <select id="preset" title="Quick date range" aria-label="Quick date range"></select>
-        <div class="tb-sep"></div>
-        <div class="seg" id="viewseg">
-          <button data-v="grid" title="Cards">${icon('grid', 'sm')}</button>
-          <button data-v="list" title="List">${icon('list', 'sm')}</button>
+        <button class="tb-toggle" id="tb-toggle" type="button" aria-expanded="false" aria-controls="tb-more" title="Dates and layout">${icon('sliders', 'sm')}<i></i></button>
+        <div class="tb-more" id="tb-more">
+          <div class="dates">
+            <label>${icon('calendar', 'sm')} From <input id="from" type="date" value="${esc(S.f.from)}"></label>
+            <label>To <input id="to" type="date" value="${esc(S.f.to)}"></label>
+          </div>
+          <select id="preset" title="Quick date range" aria-label="Quick date range"></select>
+          <div class="tb-sep"></div>
+          <div class="seg" id="viewseg">
+            <button data-v="grid" title="Cards">${icon('grid', 'sm')}</button>
+            <button data-v="list" title="List">${icon('list', 'sm')}</button>
+          </div>
         </div>
       </div>
       <div id="ocr-banner"></div>
@@ -340,6 +360,8 @@ function renderHome() {
   const q = $('#q');
   q.addEventListener('input', () => { S.f.q = q.value; $('#q-kbd').style.display = q.value ? 'none' : ''; updateHome(); });
   $('#q-kbd').style.display = q.value ? 'none' : '';
+  q.addEventListener('focus', () => { if (COMPACT.matches) setToolbarOpen(true); });
+  $('#tb-toggle').addEventListener('click', () => setToolbarOpen(!$('.toolbar').classList.contains('open')));
   $('#from').addEventListener('change', (e) => { S.f.from = e.target.value; S.f.preset = 'custom'; saveFilters(); updateHome(); });
   $('#to').addEventListener('change', (e) => { S.f.to = e.target.value; S.f.preset = 'custom'; saveFilters(); updateHome(); });
   $('#preset').addEventListener('change', (e) => {
@@ -403,6 +425,7 @@ function updateHome() {
     + (S.f.preset === 'custom' ? '<option value="custom">Custom range</option>' : '');
   sel.value = ps.some((p) => p.k === S.f.preset) || S.f.preset === 'custom' ? S.f.preset : 'all';
   $$('#viewseg button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.f.view));
+  $('#tb-toggle').classList.toggle('active', !!(S.f.from || S.f.to)); // dot: a date filter is on
 
   if (S.loadError) {
     $('#results').innerHTML = `<div class="empty"><img src="img/logo-mark.png" alt=""><h3>Can't read the cases folder</h3><p>${esc(S.loadError)}</p></div>`;
@@ -805,6 +828,7 @@ function paintTray() {
     <button class="btn primary" id="tray-go" ${p.before && p.after ? '' : 'disabled'}>${icon('columns', 'sm')} Compare</button>
     <button class="icon-btn" id="tray-x" title="Clear" style="color:#fff">${icon('x', 'sm')}</button>`;
   tray.classList.add('show');
+  document.documentElement.style.setProperty('--tray-h', tray.offsetHeight + 'px');
   $('#tray-go').addEventListener('click', () => go(`${caseHash(c.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`));
   $('#tray-x').addEventListener('click', () => { delete S.pick[c.key]; paintGallery(); paintTray(); });
 }
@@ -1404,6 +1428,7 @@ async function renderCompare(key, params) {
     try {
       S.current = await api.post('/api/case/save?key=' + enc(key), { compare: { before: pair.before, after: pair.after, layout: C.layout } });
       toast('Saved as this case’s default before / after');
+      loadCases(); // the AFTER image is the case's card picture
     } catch (e) { toast(e.message, true); }
   });
   $$('select[data-side]').forEach((s) => s.addEventListener('change', () => {

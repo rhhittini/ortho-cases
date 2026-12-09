@@ -350,10 +350,29 @@
     }
     return { media, ids, notes };
   }
-  function pickCover(media) {
+  function defaultPair(media) { // same rules as app.js defaultPair / server.py default_pair
+    const stills = media.filter((f) => f.kind !== 'video');
+    const first = (...tests) => { for (const t of tests) { const l = stills.filter(t); if (l.length) return l; } return null; };
+    const bp = first((f) => ['fracture_xray', 'fracture_ct', 'ct_3d'].includes(f.category),
+      (f) => f.stage === 'pre' || f.category === 'intraop_fracture') || stills;
+    const ap = first((f) => ['postop', 'followup'].includes(f.category), (f) => f.category === 'final_intraop',
+      (f) => f.stage === 'intra') || stills.slice().reverse();
+    for (const view of VOC.views) {
+      const b = bp.find((f) => f.view === view), a = ap.find((f) => f.view === view);
+      if (b && a && a.name !== b.name) return [b.name, a.name];
+    }
+    const b = bp[0]?.name || '';
+    return [b, ap.find((f) => f.name !== b)?.name || ''];
+  }
+  function pickCover(media, compare) { // the card picture: the case's AFTER image (see server.py pick_cover)
     const stills = media.filter((f) => f.kind === 'image' || f.kind === 'raw');
+    const byName = Object.fromEntries(stills.map((f) => [f.name, f]));
+    if (compare && Object.hasOwn(byName, compare.after)) return compare.after;
+    const isAfter = (f) => ['postop', 'followup', 'final_intraop'].includes(f.category) || (f.stage === 'intra' && f.category !== 'intraop_fracture');
+    const after = byName[defaultPair(media)[1]];
+    if (after && isAfter(after)) return after.name;
     const tests = [(f) => f.category === 'postop' && f.view === 'AP', (f) => ['postop', 'followup'].includes(f.category),
-      (f) => f.category === 'final_intraop', (f) => f.category === 'fracture_xray', () => true];
+      (f) => f.category === 'final_intraop', isAfter, (f) => f.category === 'fracture_xray', () => true];
     for (const t of tests) { const f = stills.find(t); if (f) return f.name; }
     return '';
   }
@@ -404,7 +423,7 @@
     let ageApprox = false;
     if (age === null && ocrOk && ocr.age_on_photo != null) { age = ocr.age_on_photo; ageApprox = true; }
     const counts = Object.fromEntries(VOC.stages.map((s) => [s.key, media.filter((f) => f.stage === s.key).length]));
-    const cover = pickCover(media);
+    const cover = pickCover(media, saved.compare && typeof saved.compare === 'object' ? saved.compare : null);
     const out = {
       key: fo.name, folder: fo.name, ...vals, age, age_approx: ageApprox, cover,
       cover_mtime: media.find((f) => f.name === cover)?.mtime || 0,
