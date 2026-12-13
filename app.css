@@ -625,3 +625,5 @@ body.remote .pc-only { display: none !important; }
 .warn-link { color: var(--warn); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
 
 .notes-text .src-note { font-size: 11.5px; color: var(--text-3); }
+
+.tray .btn.saved { opacity: .85; }

@@ -824,9 +824,10 @@ async function rememberPick(key) {
   const layout = S.current?.key === key ? S.current.compare?.layout : undefined;
   try {
     const c = await api.post('/api/case/save?key=' + enc(key), { compare: { before: p.before, after: p.after, layout } });
-    if (S.current?.key === key) S.current.compare = c.compare;
+    if (S.current?.key === key) { S.current.compare = c.compare; if (currentView === 'case') paintTray(); }
     loadCases();
-  } catch (e) { toast(e.message, true); }
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
 }
 function setPick(key, side, name) {
   const p = S.pick[key] || (S.pick[key] = {});
@@ -849,11 +850,17 @@ function paintTray() {
     return `<div class="slot ${cls}">${f ? `<img src="${thumbUrl(c.key, f.name, f.mtime, 120)}" alt="">` : '<span class="empty-slot"></span>'}
       <div><div class="t">${side.toUpperCase()}</div><div class="l">${f ? esc(f.label) : 'Pick an image'}</div></div></div>`;
   };
+  const sv = c.compare || {};
+  const isSaved = (p.before || '') === (sv.before || '') && (p.after || '') === (sv.after || '');
   tray.innerHTML = `${slot('before', 'b')}${slot('after', 'a')}
+    <button class="btn ${isSaved ? 'saved' : ''}" id="tray-save" title="The AFTER image becomes the case picture">${isSaved ? `${icon('check', 'sm')} Saved` : `${icon('star', 'sm')} Save`}</button>
     <button class="btn primary" id="tray-go" ${p.before && p.after ? '' : 'disabled'}>${icon('columns', 'sm')} Compare</button>
     <button class="icon-btn" id="tray-x" title="Clear" style="color:#fff">${icon('x', 'sm')}</button>`;
   tray.classList.add('show');
   document.documentElement.style.setProperty('--tray-h', tray.offsetHeight + 'px');
+  $('#tray-save').addEventListener('click', async () => {
+    if (await rememberPick(c.key)) toast(p.after ? 'Saved: the AFTER image is now the case picture' : 'Saved');
+  });
   $('#tray-go').addEventListener('click', () => go(`${caseHash(c.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`));
   $('#tray-x').addEventListener('click', () => { S.pick[c.key] = {}; paintGallery(); paintTray(); rememberPick(c.key); });
 }
@@ -1469,7 +1476,7 @@ async function renderCompare(key, params) {
         <button class="icon-btn" id="c-fit" title="Fit both (0)">${icon('fit')}</button>
         <button class="icon-btn" id="c-inv" title="Invert both">${icon('contrast')}</button>
       </div>
-      <button class="btn sm on-dark" id="c-save" title="Remember this pair for this case">${icon('star', 'sm')}<span class="lbl"> Save as default</span></button>
+      <button class="btn sm on-dark" id="c-save" title="Remember this pair for this case">${icon('star', 'sm')}<span class="lbl"> Save</span></button>
     </div>
     <div class="cmp-stage ${C.layout}" id="c-stage">${pane('before')}${pane('after')}</div>
     <img class="cmp-brand" src="img/logo-horizontal-white.png" alt="">`;
@@ -1499,7 +1506,7 @@ async function renderCompare(key, params) {
   $('#c-save').addEventListener('click', async () => {
     try {
       S.current = await api.post('/api/case/save?key=' + enc(key), { compare: { before: pair.before, after: pair.after, layout: C.layout } });
-      toast('Saved as this case’s default before / after');
+      toast('Saved: the AFTER image is now the case picture');
       loadCases(); // the AFTER image is the case's card picture
     } catch (e) { toast(e.message, true); }
   });
@@ -1583,6 +1590,8 @@ async function checkChanges() {
   if (BE || document.hidden) return;
   try {
     const r = await api.get('/api/changes');
+    if (r.code && S.code && r.code !== S.code && currentView !== 'compare' && !$('#mb') && !S.labelEdit && !V.el) { location.reload(); return; }
+    S.code = S.code || r.code;
     const changed = lastSig && r.sig !== lastSig;
     lastSig = r.sig;
     if (r.ocr?.running && !S.ocr?.running) { S.ocr = r.ocr; pollOcr(); if (currentView === 'home') renderOcrBanner(); }
