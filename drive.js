@@ -368,6 +368,9 @@
     const stills = media.filter((f) => f.kind === 'image' || f.kind === 'raw');
     const byName = Object.fromEntries(stills.map((f) => [f.name, f]));
     if (compare && Object.hasOwn(byName, compare.after)) return compare.after;
+    // by default the post-op X-ray: AP, then lateral, then any other post-op view
+    const postop = stills.filter((f) => f.category === 'postop');
+    for (const t of [(f) => f.view === 'AP', (f) => f.view === 'Lateral', () => true]) { const f = postop.find(t); if (f) return f.name; }
     const isAfter = (f) => ['postop', 'followup', 'final_intraop'].includes(f.category) || (f.stage === 'intra' && f.category !== 'intraop_fracture');
     const after = byName[defaultPair(media)[1]];
     if (after && isAfter(after)) return after.name;
