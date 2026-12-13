@@ -570,6 +570,7 @@ async function renderCase(key) {
   if (!S.loaded) await loadCases(); // needed for Older / Newer
   if (currentView !== 'case') return;
   S.current = c;
+  S.pick[key] = pickFrom(c);
   S.labelEdit = false;
   S.pendingLabels = {};
   paintCase();
@@ -815,6 +816,18 @@ async function saveLabels() {
   } catch (e) { toast(e.message, true); }
 }
 
+// Before / After picks are saved to the case right away: the AFTER image is the case's card picture,
+// and Compare opens with the saved pair.
+const pickFrom = (c) => ({ before: c?.compare?.before, after: c?.compare?.after });
+async function rememberPick(key) {
+  const p = S.pick[key] || {};
+  const layout = S.current?.key === key ? S.current.compare?.layout : undefined;
+  try {
+    const c = await api.post('/api/case/save?key=' + enc(key), { compare: { before: p.before, after: p.after, layout } });
+    if (S.current?.key === key) S.current.compare = c.compare;
+    loadCases();
+  } catch (e) { toast(e.message, true); }
+}
 function setPick(key, side, name) {
   const p = S.pick[key] || (S.pick[key] = {});
   const other = side === 'before' ? 'after' : 'before';
@@ -822,6 +835,7 @@ function setPick(key, side, name) {
   if (p[other] === name && p[side] === name) p[other] = undefined;
   paintGallery();
   paintTray();
+  rememberPick(key);
 }
 
 function paintTray() {
@@ -841,7 +855,7 @@ function paintTray() {
   tray.classList.add('show');
   document.documentElement.style.setProperty('--tray-h', tray.offsetHeight + 'px');
   $('#tray-go').addEventListener('click', () => go(`${caseHash(c.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`));
-  $('#tray-x').addEventListener('click', () => { delete S.pick[c.key]; paintGallery(); paintTray(); });
+  $('#tray-x').addEventListener('click', () => { S.pick[c.key] = {}; paintGallery(); paintTray(); rememberPick(c.key); });
 }
 
 // edit modal ------------------------------------------------------------
@@ -936,7 +950,7 @@ function openRename(c) {
     onConfirm: async () => {
       const r = await api.post('/api/case/rename?key=' + enc(c.key));
       S.current = r.case;
-      delete S.pick[c.key];
+      S.pick[c.key] = pickFrom(r.case);
       toast(`Renamed ${plural(r.renamed, 'file')}`);
       paintCase();
       loadCases();
@@ -957,7 +971,7 @@ function openRestore(c) {
     onConfirm: async () => {
       const r = await api.post('/api/case/restore-names?key=' + enc(c.key));
       S.current = r.case;
-      delete S.pick[c.key];
+      S.pick[c.key] = pickFrom(r.case);
       toast(`Restored ${plural(r.restored, 'original name')}`);
       paintCase();
       loadCases();
@@ -1309,6 +1323,7 @@ function openViewer(key, files, idx, opts = {}) {
         p[a] = f.name;
         const other = a === 'before' ? 'after' : 'before';
         if (p[other] === f.name) p[other] = undefined;
+        rememberPick(V.key);
         toast(`${f.label} set as ${a.toUpperCase()}`);
         if (p.before && p.after) { closeViewer(); go(`${caseHash(V.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`); }
       }
@@ -1473,7 +1488,7 @@ async function renderCompare(key, params) {
   $('#c-swap').addEventListener('click', () => {
     const b = pair.before; pair.before = pair.after; pair.after = b;
     $('select[data-side="before"]').value = pair.before; $('select[data-side="after"]').value = pair.after;
-    loadPane('before'); loadPane('after'); updateHash();
+    loadPane('before'); loadPane('after'); updateHash(true);
   });
   $('#c-fit').addEventListener('click', () => Object.values(C.panes).forEach((pz) => pz?.reset()));
   $('#c-inv').addEventListener('click', (e) => {
@@ -1491,12 +1506,13 @@ async function renderCompare(key, params) {
   $$('select[data-side]').forEach((s) => s.addEventListener('change', () => {
     pair[s.dataset.side] = s.value;
     loadPane(s.dataset.side);
-    updateHash();
+    updateHash(true);
   }));
 
-  function updateHash() {
+  function updateHash(save = false) {
     history.replaceState(null, '', `${caseHash(key)}/compare?b=${enc(pair.before || '')}&a=${enc(pair.after || '')}`);
     S.pick[key] = { before: pair.before, after: pair.after };
+    if (save) rememberPick(key);
   }
   function syncFrom(side) {
     if (!C.linked || C.syncing) return;
