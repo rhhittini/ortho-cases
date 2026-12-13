@@ -253,6 +253,7 @@ function filterCases({ ignoreRegion = false } = {}) {
     if (S.f.from && c.op_date < S.f.from) return false;
     if (S.f.to && c.op_date > S.f.to) return false;
     if (!ignoreRegion && S.f.region && c.region !== S.f.region) return false;
+    if (S.f.missing && !c.missing?.length) return false;
     return true;
   });
 }
@@ -452,20 +453,24 @@ function updateHome() {
   $$('#regions .chip').forEach((b) => b.addEventListener('click', () => { S.f.region = b.dataset.r; saveFilters(); updateHome(); }));
 
   const list = sortedCases(filterCases());
-  const filtered = S.f.q || S.f.from || S.f.to || S.f.region;
+  const filtered = S.f.q || S.f.from || S.f.to || S.f.region || S.f.missing;
+  const nMissing = S.cases.filter((c) => c.missing?.length).length;
   const rangeTxt = S.f.from || S.f.to ? ` · ${S.f.from ? esc(fmtDate(S.f.from)) : 'start'} → ${S.f.to ? esc(fmtDate(S.f.to)) : 'today'}` : '';
   $('#meta').innerHTML = `
     <span>Showing <b>${list.length}</b> of ${S.cases.length} cases${rangeTxt}
-      ${filtered ? ` · <a href="#" id="clear-f" style="color:var(--brand);font-weight:500">Clear filters</a>` : ''}</span>
+      ${filtered ? ` · <a href="#" id="clear-f" style="color:var(--brand);font-weight:500">Clear filters</a>` : ''}
+      ${nMissing && !S.f.missing ? ` · <a href="#" id="missing-f" class="warn-link">${icon('alert', 'sm')} ${plural(nMissing, 'case')} without a diagnosis</a>` : ''}</span>
     <select id="sort" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option></select>`;
   $('#sort').value = S.f.sort;
   $('#sort').addEventListener('change', (e) => { S.f.sort = e.target.value; saveFilters(); updateHome(); });
   $('#clear-f')?.addEventListener('click', (e) => {
     e.preventDefault();
-    Object.assign(S.f, { q: '', from: '', to: '', preset: 'all', region: '' });
+    Object.assign(S.f, { q: '', from: '', to: '', preset: 'all', region: '', missing: false });
     $('#q').value = ''; $('#from').value = ''; $('#to').value = ''; $('#q-kbd').style.display = '';
     saveFilters(); updateHome();
   });
+
+  $('#missing-f')?.addEventListener('click', (e) => { e.preventDefault(); S.f.missing = true; saveFilters(); updateHome(); });
 
   if (!list.length) {
     $('#results').innerHTML = `<div class="empty"><img src="img/logo-mark.png" alt=""><h3>No cases match</h3><p>Try a different name, ID or date range.</p></div>`;
@@ -520,7 +525,7 @@ function cardHtml(c) {
     <div class="cc-body">
       <div class="cc-proc">${esc(c.procedure)}</div>
       ${nameHtml(c)}
-      <div class="cc-meta">${c.patient_id ? `<span>ID <b>${esc(c.patient_id)}</b></span>` : ''}${ageText(c) ? `<span>${esc(ageText(c))}</span>` : ''}</div>
+      <div class="cc-meta">${c.patient_id ? `<span>ID <b>${esc(c.patient_id)}</b></span>` : ''}${ageText(c) ? `<span>${esc(ageText(c))}</span>` : ''}${c.missing?.length ? `<span class="need" title="Add the ${esc(c.missing.join(' and '))} in Edit details">No ${esc(c.missing.join(' / '))}</span>` : ''}</div>
       <div class="cc-foot">${stages || '<span>No images yet</span>'}${c.videos ? `<span>${icon('film', 'sm')}${c.videos}</span>` : ''}</div>
     </div>
   </a>`;
@@ -648,6 +653,9 @@ function patientHtml(c) {
   } else if (c.ocr_state === 'pending') {
     banner = `<div class="verify"><span class="spin"></span><span>Reading the ID photo…</span></div>`;
   }
+  if (c.op_date_photo) {
+    banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>ID photo shows operation date <b>${esc(fmtDate(c.op_date_photo))}</b>${c.op_date ? ` but the ${c.sources?.op_date === 'folder' ? 'folder says' : 'saved date is'} <b>${esc(fmtDate(c.op_date))}</b>` : ''}.</span></div>`;
+  }
   if (c.ocr?.id_matches_folder === false) {
     banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>ID photo shows <b>${esc(c.ocr.patient_id)}</b> but the folder says <b>${esc(c.folder_parsed.patient_id)}</b>.</span></div>`;
   }
@@ -656,7 +664,8 @@ function patientHtml(c) {
   const ageVal = c.age !== null && c.age !== undefined ? `${c.age_approx ? '~' : ''}${c.age} <small>years at surgery</small>` : '';
   const idFile = c.id_images?.[0];
   const notes = [
-    c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text">${esc(c.diagnosis)}</div></div>` : '',
+    c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text">${esc(c.diagnosis)}</div></div>`
+      : `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text"><a href="#" class="warn-link" id="add-dx">${icon('alert', 'sm')} Not set yet: add it</a></div></div>`,
     c.notes ? `<div class="side-section"><h4>${icon('edit', 'sm')} Notes</h4><div class="notes-text">${esc(c.notes)}</div></div>` : '',
     ...(c.notes_files || []).map((n) => `<div class="side-section"><h4>${icon('file', 'sm')} ${esc(n.name)}</h4><div class="notes-text">${esc(n.text)}</div></div>`),
   ].join('');
@@ -683,10 +692,12 @@ function patientHtml(c) {
 }
 
 function bindPatient(c) {
+  $('#add-dx')?.addEventListener('click', (e) => { e.preventDefault(); openEdit(c); });
   $('#copy-id')?.addEventListener('click', () => { navigator.clipboard?.writeText(c.patient_id); toast('ID copied'); });
   $('#confirm-ocr')?.addEventListener('click', async () => {
     try {
       const fields = { name_ar: c.name_ar, dob: c.dob };
+      if (c.sources?.op_date === 'ocr') fields.op_date = c.op_date;
       S.current = await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true });
       toast('Details confirmed and saved');
       paintCase();
@@ -978,6 +989,41 @@ async function openRenameAll() {
   });
 }
 
+// diagnosis / procedure: a list of everything used before, or a new one typed in
+function usedValues(field) {
+  const seen = new Map();
+  for (const c of S.cases) {
+    const v = String(c[field] || '').trim();
+    if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+function pickField(name, label, value, placeholder, hint = '') {
+  const list = usedValues(name);
+  const cur = list.find((x) => x.toLowerCase() === String(value || '').trim().toLowerCase());
+  if (value && !cur) list.unshift(value);
+  const sel = cur || value || '';
+  return `<div class="field full pick-field"><label>${label} <span class="req">required</span></label>
+    <select name="${name}_pick">
+      <option value="" ${sel ? '' : 'selected'}>Choose from your list…</option>
+      ${list.map((x) => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      <option value="__custom">+ New ${name} (type it)…</option>
+    </select>
+    <input name="${name}" type="text" value="${esc(sel)}" placeholder="${esc(placeholder)}" style="display:none">
+    ${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+}
+function wirePickFields(form) {
+  $$('.pick-field select', form).forEach((sel) => {
+    const input = form[sel.name.replace(/_pick$/, '')];
+    sel.addEventListener('change', () => {
+      const custom = sel.value === '__custom';
+      input.style.display = custom ? '' : 'none';
+      input.value = custom ? '' : sel.value;
+      if (custom) input.focus();
+    });
+  });
+}
+
 function openEdit(c) {
   const src = (k) => {
     const s = c.sources?.[k];
@@ -1007,7 +1053,9 @@ function openEdit(c) {
         <div class="field"><label>Side</label><select name="side">${opt(['', 'Left', 'Right', 'Bilateral'], c.side)}</select></div>
         <div class="field"><label>Region ${src('region')}</label><select name="region">${opt(S.meta?.regions || [], c.region)}</select></div>
         <div class="field"><label>Hospital</label><input name="hospital" type="text" value="${esc(c.hospital)}" placeholder="Optional"></div>
-        <div class="field full"><label>Diagnosis</label><input name="diagnosis" type="text" value="${esc(c.diagnosis)}" placeholder="e.g. Displaced transverse patella fracture"></div>
+        ${pickField('diagnosis', 'Diagnosis', c.diagnosis, 'e.g. Displaced transverse patella fracture')}
+        ${pickField('procedure', `Procedure ${src('procedure')}`, c.procedure, 'e.g. Patella cannulated screws',
+          c.folder_parsed?.procedure && c.folder_parsed.procedure !== c.procedure ? `Folder name says “${esc(c.folder_parsed.procedure)}”.` : '')}
         <div class="field full"><label>Notes</label><textarea name="notes" placeholder="Approach, implants, complications, follow-up…">${esc(c.notes)}</textarea></div>
       </div>
       <div class="modal-f">
@@ -1029,6 +1077,8 @@ function openEdit(c) {
     $('#age-hint').textContent = a >= 0 ? `${a} years old at surgery` : '';
   };
   form.dob.addEventListener('change', ageHint);
+  form.op_date.addEventListener('change', ageHint);
+  wirePickFields(form);
   ageHint();
   $('#m-x').addEventListener('click', closeModal);
   $('#m-cancel').addEventListener('click', closeModal);
@@ -1043,6 +1093,7 @@ function openEdit(c) {
       if (o.status !== 'ok') throw new Error(o.error || 'Could not read the ID photo');
       if (o.name_ar) form.name_ar.value = o.name_ar;
       if (o.dob) form.dob.value = o.dob;
+      if (o.op_date && !form.op_date.disabled) form.op_date.value = o.op_date;
       ageHint();
       toast('Filled from the ID photo — check, then Save');
     } catch (err) { toast(err.message, true); }
@@ -1052,7 +1103,15 @@ function openEdit(c) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fields = {};
-    ['name_ar', 'name_en', 'dob', 'sex', 'side', 'region', 'hospital', 'diagnosis', 'notes', 'op_date', 'patient_id']
+    for (const k of ['diagnosis', 'procedure']) {
+      if (!form[k].value.trim()) {
+        toast(`Please choose or type the ${k}.`, true);
+        const sel = form[k + '_pick'];
+        (sel.value === '__custom' ? form[k] : sel).focus();
+        return;
+      }
+    }
+    ['name_ar', 'name_en', 'dob', 'sex', 'side', 'region', 'hospital', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id']
       .forEach((k) => { if (form[k] && !form[k].disabled) fields[k] = form[k].value; });
     try {
       S.current = await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true });
@@ -1503,6 +1562,30 @@ document.addEventListener('keydown', (e) => {
 
 // keep the local server alive while the window is open
 if (!BE) setInterval(() => fetch('/api/ping', { cache: 'no-store' }).catch(() => {}), 60000);
+
+// new cases / files / ID photos: the laptop app looks at the folder every few seconds and refreshes itself
+let lastSig = '';
+async function checkChanges() {
+  if (BE || document.hidden) return;
+  try {
+    const r = await api.get('/api/changes');
+    const changed = lastSig && r.sig !== lastSig;
+    lastSig = r.sig;
+    if (r.ocr?.running && !S.ocr?.running) { S.ocr = r.ocr; pollOcr(); if (currentView === 'home') renderOcrBanner(); }
+    if (!changed) return;
+    await loadCases();
+    // an open case page picks up new files too, unless a dialog, label editing or the viewer is open
+    if (currentView === 'case' && S.current && !$('#mb') && !S.labelEdit && !V.el) {
+      const c = await api.get('/api/case?key=' + enc(S.current.key)).catch(() => null);
+      if (c && currentView === 'case' && c.key === S.current.key) { S.current = c; const y = window.scrollY; paintCase(); window.scrollTo(0, y); }
+    }
+  } catch { /* server asleep or restarting */ }
+}
+if (!BE) {
+  setInterval(checkChanges, 5000);
+  window.addEventListener('focus', checkChanges);
+  document.addEventListener('visibilitychange', checkChanges);
+}
 
 // ------------------------------------------------------------------ boot
 (async function boot() {

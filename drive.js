@@ -415,9 +415,11 @@
     put('name_en', [saved.name_en, 'saved']);
     put('patient_id', [parsed.patient_id, 'folder'], [saved.patient_id, 'saved'], [ocrOk ? ocr.patient_id : '', 'ocr']);
     put('dob', [saved.dob, 'saved'], [ocrOk ? ocr.dob : '', 'ocr']);
-    put('op_date', [parsed.date, 'folder'], [saved.op_date, 'saved']);
-    put('procedure', [parsed.procedure, 'folder'], [saved.procedure, 'saved']);
-    put('region', [saved.region, 'saved'], [guessRegion(vals.procedure), 'auto']);
+    put('op_date', [parsed.date, 'folder'], [saved.op_date, 'saved'], [ocrOk ? ocr.op_date : '', 'ocr']);
+    put('procedure', [saved.procedure, 'saved'], [parsed.procedure, 'folder']);
+    let region = guessRegion(vals.procedure);
+    if (region === 'Other') region = guessRegion(`${parsed.procedure} ${saved.diagnosis || ''}`);
+    put('region', [saved.region, 'saved'], [region, 'auto']);
     for (const k of ['sex', 'side', 'diagnosis', 'hospital', 'notes']) put(k, [saved[k], 'saved']);
     let age = vals.dob ? ageOn(vals.dob, vals.op_date) : null;
     let ageApprox = false;
@@ -431,6 +433,8 @@
       saved: Object.keys(saved).length > 0, verified: !!saved.verified,
       ocr_state: !idf ? 'no_id' : ocr ? (ocr.status || 'error') : (OCRQ.queued.has(fo.id) ? 'pending' : 'unread'),
       sources: src,
+      op_date_photo: ocrOk && ocr.op_date && ocr.op_date !== vals.op_date ? ocr.op_date : '',
+      missing: ['diagnosis', 'procedure'].filter((k) => !vals[k]),
     };
     if (detail) {
       Object.assign(out, {
@@ -480,7 +484,6 @@
       let v = String(fields[k] ?? '').trim().slice(0, 4000);
       if (k === 'op_date' && parsed.date) continue;
       if (k === 'patient_id' && parsed.patient_id) continue;
-      if (k === 'procedure') continue;
       if ((k === 'dob' || k === 'op_date') && v) {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
         v = m ? isoDate(m[1], m[2], m[3]) : '';
