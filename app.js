@@ -495,7 +495,7 @@ function groupByYear(list) {
 function nameHtml(c, cls = 'cc-name') {
   if (c.name_ar) {
     const auto = c.sources?.name_ar === 'ocr' ? `<span class="auto" title="Read automatically from the ID photo — open the case to confirm">${icon('spark', 'sm')}</span>` : '';
-    return `<div class="${cls}" dir="rtl">${esc(c.name_ar)}${auto}</div>`;
+    return `<div class="${cls}" dir="auto">${esc(c.name_ar)}${auto}</div>`;
   }
   if (c.name_en) return `<div class="${cls}">${esc(c.name_en)}</div>`;
   const why = c.ocr_state === 'pending' && S.ocr?.running ? 'Reading ID photo…' : c.ocr_state === 'no_id' ? 'No ID photo in folder' : 'Name not read yet';
@@ -539,7 +539,7 @@ function listView(list) {
         <td>${c.cover ? `<img class="thumb" data-fade loading="lazy" src="${thumbUrl(c.key, c.cover, c.cover_mtime, 240)}" alt="">` : ''}</td>
         <td class="mono nowrap">${esc(fmtDate(c.op_date)) || '<span class="muted">—</span>'}</td>
         <td style="font-weight:600">${esc(c.procedure)}</td>
-        <td>${c.name_ar ? `<span dir="rtl">${esc(c.name_ar)}</span>` : `<span class="muted">${c.name_en ? esc(c.name_en) : '—'}</span>`}</td>
+        <td>${c.name_ar ? `<span dir="auto">${esc(c.name_ar)}</span>` : '<span class="muted">—</span>'}</td>
         <td class="mono">${esc(c.patient_id) || '—'}</td>
         <td class="mono">${esc(ageText(c)) || '—'}</td>
         <td>${esc(c.region)}</td>
@@ -666,14 +666,14 @@ function patientHtml(c) {
   const notes = [
     c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text">${esc(c.diagnosis)}</div></div>`
       : `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text"><a href="#" class="warn-link" id="add-dx">${icon('alert', 'sm')} Not set yet: add it</a></div></div>`,
+    `<div class="side-section"><h4>${icon('scalpel', 'sm')} Procedure</h4><div class="notes-text">${esc(c.procedure)}${c.sources?.procedure === 'folder' ? ' <span class="src-note">(from folder name)</span>' : ''}</div></div>`,
     c.notes ? `<div class="side-section"><h4>${icon('edit', 'sm')} Notes</h4><div class="notes-text">${esc(c.notes)}</div></div>` : '',
     ...(c.notes_files || []).map((n) => `<div class="side-section"><h4>${icon('file', 'sm')} ${esc(n.name)}</h4><div class="notes-text">${esc(n.text)}</div></div>`),
   ].join('');
   return `
     <div class="patient-top">
       <div class="row"><div class="avatar"><img src="img/logo-mark-white.png" alt=""></div><div class="lbl">Patient</div></div>
-      ${c.name_ar ? `<div class="pname" dir="rtl">${esc(c.name_ar)}</div>` : `<div class="pname missing">${c.ocr_state === 'no_id' ? 'No ID photo in this folder' : 'Name not available yet'}</div>`}
-      ${c.name_en ? `<div class="pname-en">${esc(c.name_en)}</div>` : ''}
+      ${c.name_ar ? `<div class="pname" dir="auto">${esc(c.name_ar)}</div>` : `<div class="pname missing">${c.ocr_state === 'no_id' ? 'No ID photo in this folder' : 'Name not available yet'}</div>`}
       ${banner}
     </div>
     <dl class="facts">
@@ -1041,9 +1041,8 @@ function openEdit(c) {
         <button type="button" class="icon-btn" id="m-x" title="Close">${icon('x')}</button>
       </div>
       <div class="modal-b">
-        <div class="field full"><label>Patient name (Arabic) ${src('name_ar')}</label>
-          <input name="name_ar" type="text" dir="rtl" value="${esc(c.name_ar)}" placeholder="الاسم الكامل"></div>
-        <div class="field"><label>Patient name (English)</label><input name="name_en" type="text" value="${esc(c.name_en)}" placeholder="Optional"></div>
+        <div class="field full"><label>Patient name ${src('name_ar')}</label>
+          <input name="name_ar" type="text" dir="auto" value="${esc(c.name_ar)}" placeholder="الاسم الكامل / Full name"></div>
         <div class="field"><label>Patient ID ${src('patient_id')}</label><input name="patient_id" type="text" value="${esc(c.patient_id)}" ${lockedId ? 'disabled' : ''}>
           ${lockedId ? '<span class="hint">Rename the folder to change the ID.</span>' : ''}</div>
         <div class="field"><label>Date of birth ${src('dob')}</label><input name="dob" type="date" value="${esc(c.dob)}"><span class="hint" id="age-hint"></span></div>
@@ -1052,7 +1051,6 @@ function openEdit(c) {
         <div class="field"><label>Sex</label><select name="sex">${opt(['', 'Male', 'Female'], c.sex)}</select></div>
         <div class="field"><label>Side</label><select name="side">${opt(['', 'Left', 'Right', 'Bilateral'], c.side)}</select></div>
         <div class="field"><label>Region ${src('region')}</label><select name="region">${opt(S.meta?.regions || [], c.region)}</select></div>
-        <div class="field"><label>Hospital</label><input name="hospital" type="text" value="${esc(c.hospital)}" placeholder="Optional"></div>
         ${pickField('diagnosis', 'Diagnosis', c.diagnosis, 'e.g. Displaced transverse patella fracture')}
         ${pickField('procedure', `Procedure ${src('procedure')}`, c.procedure, 'e.g. Patella cannulated screws',
           c.folder_parsed?.procedure && c.folder_parsed.procedure !== c.procedure ? `Folder name says “${esc(c.folder_parsed.procedure)}”.` : '')}
@@ -1111,7 +1109,7 @@ function openEdit(c) {
         return;
       }
     }
-    ['name_ar', 'name_en', 'dob', 'sex', 'side', 'region', 'hospital', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id']
+    ['name_ar', 'dob', 'sex', 'side', 'region', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id']
       .forEach((k) => { if (form[k] && !form[k].disabled) fields[k] = form[k].value; });
     try {
       S.current = await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true });
@@ -1444,7 +1442,7 @@ async function renderCompare(key, params) {
   el.innerHTML = `
     <div class="dbar">
       <a class="btn sm on-dark" href="${caseHash(key)}">${icon('back', 'sm')} Case</a>
-      <div class="title" style="margin-left:6px"><b>${esc(c.procedure)}</b><span>${c.name_ar ? `<span dir="rtl">${esc(c.name_ar)}</span> · ` : ''}${esc(fmtDate(c.op_date))}</span></div>
+      <div class="title" style="margin-left:6px"><b>${esc(c.procedure)}</b><span>${c.name_ar ? `<span dir="auto">${esc(c.name_ar)}</span> · ` : ''}${esc(fmtDate(c.op_date))}</span></div>
       <div class="spacer"></div>
       <div class="seg" id="c-layout">
         <button data-l="h" title="Side by side">${icon('columns', 'sm')}<span class="lbl"> Side by side</span></button>
