@@ -557,6 +557,7 @@ function topbar(extra = '') {
 }
 
 async function renderCase(key) {
+  if (S.trayOn !== key) S.trayOn = null;
   const app = $('#app');
   app.innerHTML = `<div class="case-page">${topbar()}<div class="wrap"><div class="empty"><span class="spin" style="margin:0 auto;color:var(--brand)"></span></div></div></div>`;
   window.scrollTo(0, 0);
@@ -610,6 +611,7 @@ function paintCase() {
         </div>
         <div class="case-actions">
           <button class="btn pc-only" id="open-folder">${icon('folder', 'sm')} Open folder</button>
+          ${c.folder_url ? `<a class="btn" href="${esc(c.folder_url)}" target="_blank" rel="noopener">${icon('external', 'sm')} Open in Google Drive</a>` : ''}
           <button class="btn" id="edit-info">${icon('edit', 'sm')} Edit details</button>
           <a class="btn primary" href="${caseHash(c.key)}/compare">${icon('columns', 'sm')} Compare before / after</a>
         </div>
@@ -628,7 +630,7 @@ function paintCase() {
     <div class="tray" id="tray"></div>
   </div>`;
 
-  $('#open-folder').addEventListener('click', () => api.post('/api/open?key=' + enc(c.key)).catch((e) => toast(e.message, true)));
+  $('#open-folder')?.addEventListener('click', () => api.post('/api/open?key=' + enc(c.key)).catch((e) => toast(e.message, true)));
   $('#edit-info').addEventListener('click', () => openEdit(c));
   bindPatient(c);
   paintGallery();
@@ -657,6 +659,10 @@ function patientHtml(c) {
   if (c.op_date_photo) {
     banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>ID photo shows operation date <b>${esc(fmtDate(c.op_date_photo))}</b>${c.op_date ? ` but the ${c.sources?.op_date === 'folder' ? 'folder says' : 'saved date is'} <b>${esc(fmtDate(c.op_date))}</b>` : ''}.</span></div>`;
   }
+  if (c.op_date_choices?.length) {
+    banner += `<div class="verify op-pick" style="margin-top:8px">${icon('alert', 'sm')}<div><span>The ID photo lists ${c.op_date_choices.length} operations. Which one is this case?</span>
+      <div class="op-choices">${c.op_date_choices.map((o) => `<button class="btn sm" data-op="${esc(o.date)}"><b>${esc(fmtDate(o.date))}</b>${o.text ? ` · ${esc(o.text)}` : ''}</button>`).join('')}</div></div></div>`;
+  }
   if (c.ocr?.id_matches_folder === false) {
     banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>ID photo shows <b>${esc(c.ocr.patient_id)}</b> but the folder says <b>${esc(c.folder_parsed.patient_id)}</b>.</span></div>`;
   }
@@ -668,6 +674,7 @@ function patientHtml(c) {
     c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text">${esc(c.diagnosis)}</div></div>`
       : `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text"><a href="#" class="warn-link" id="add-dx">${icon('alert', 'sm')} Not set yet: add it</a></div></div>`,
     `<div class="side-section"><h4>${icon('scalpel', 'sm')} Procedure</h4><div class="notes-text">${esc(c.procedure)}${c.sources?.procedure === 'folder' ? ' <span class="src-note">(from folder name)</span>' : ''}</div></div>`,
+    c.supplier ? `<div class="side-section"><h4>${icon('tag', 'sm')} Supplier</h4><div class="notes-text" dir="auto">${esc(c.supplier)}</div></div>` : '',
     c.notes ? `<div class="side-section"><h4>${icon('edit', 'sm')} Notes</h4><div class="notes-text">${esc(c.notes)}</div></div>` : '',
     ...(c.notes_files || []).map((n) => `<div class="side-section"><h4>${icon('file', 'sm')} ${esc(n.name)}</h4><div class="notes-text">${esc(n.text)}</div></div>`),
   ].join('');
@@ -688,13 +695,20 @@ function patientHtml(c) {
       ${fact('calendar', 'Operation date', c.op_date ? esc(fmtDate(c.op_date)) : '', 'op_date')}
       ${c.sex ? fact('user', 'Sex', esc(c.sex), 'sex', ' ') : ''}
     </dl>
-    ${notes}
-    <div class="side-section"><div class="folder-line">${icon('folder', 'sm')}<span>${esc(c.folder)}</span></div></div>`;
+    ${notes}`;
 }
 
 function bindPatient(c) {
   $('#add-dx')?.addEventListener('click', (e) => { e.preventDefault(); openEdit(c); });
   $('#copy-id')?.addEventListener('click', () => { navigator.clipboard?.writeText(c.patient_id); toast('ID copied'); });
+  $$('[data-op]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      followCase(await api.post('/api/case/save?key=' + enc(c.key), { fields: { op_date: b.dataset.op }, confirm_op_date: true }), c.key);
+      toast(`Operation date set to ${fmtDate(b.dataset.op)}`);
+      paintCase();
+      loadCases();
+    } catch (e) { toast(e.message, true); }
+  }));
   $('#confirm-ocr')?.addEventListener('click', async () => {
     try {
       const fields = { name_ar: c.name_ar, dob: c.dob };
@@ -724,8 +738,8 @@ function paintGallery() {
     ].join('');
   $('#ren-open')?.addEventListener('click', () => openRename(c));
   $('#ren-undo')?.addEventListener('click', () => openRestore(c));
-  $('#lbl-edit')?.addEventListener('click', () => { S.labelEdit = true; S.pendingLabels = {}; paintGallery(); });
-  $('#lbl-cancel')?.addEventListener('click', () => { S.labelEdit = false; S.pendingLabels = {}; paintGallery(); });
+  $('#lbl-edit')?.addEventListener('click', () => { S.labelEdit = true; S.pendingLabels = {}; paintGallery(); paintTray(); });
+  $('#lbl-cancel')?.addEventListener('click', () => { S.labelEdit = false; S.pendingLabels = {}; paintGallery(); paintTray(); });
   $('#lbl-save')?.addEventListener('click', saveLabels);
 
   const g = $('#gallery');
@@ -835,6 +849,7 @@ async function rememberPick(key) {
   } catch (e) { toast(e.message, true); return false; }
 }
 function setPick(key, side, name) {
+  S.trayOn = key;
   const p = S.pick[key] || (S.pick[key] = {});
   const other = side === 'before' ? 'after' : 'before';
   p[side] = p[side] === name ? undefined : name;
@@ -849,7 +864,8 @@ function paintTray() {
   const tray = $('#tray');
   if (!tray || !c) return;
   const p = S.pick[c.key] || {};
-  if (!p.before && !p.after) { tray.classList.remove('show'); return; }
+  // shown only after an image was set as Before/After here, or while labels are being edited
+  if (!(S.trayOn === c.key || S.labelEdit)) { tray.classList.remove('show'); return; }
   const slot = (side, cls) => {
     const f = c.files.find((x) => x.name === p[side]);
     return `<div class="slot ${cls}">${f ? `<img src="${thumbUrl(c.key, f.name, f.mtime, 120)}" alt="">` : '<span class="empty-slot"></span>'}
@@ -867,7 +883,7 @@ function paintTray() {
     if (await rememberPick(c.key)) toast(p.after ? 'Saved: the AFTER image is now the case picture' : 'Saved');
   });
   $('#tray-go').addEventListener('click', () => go(`${caseHash(c.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`));
-  $('#tray-x').addEventListener('click', () => { S.pick[c.key] = {}; paintGallery(); paintTray(); rememberPick(c.key); });
+  $('#tray-x').addEventListener('click', () => { S.pick[c.key] = {}; S.trayOn = null; S.labelEdit = false; paintGallery(); paintTray(); rememberPick(c.key); });
 }
 
 // edit modal ------------------------------------------------------------
@@ -1026,14 +1042,15 @@ function usedValues(field) {
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
-function pickField(name, label, value, placeholder, hint = '') {
+function pickField(name, label, value, placeholder, hint = '', { required = true, extra = [] } = {}) {
   const list = usedValues(name);
+  for (const x of extra) if (!list.some((y) => y.toLowerCase() === x.toLowerCase())) list.push(x);
   const cur = list.find((x) => x.toLowerCase() === String(value || '').trim().toLowerCase());
   if (value && !cur) list.unshift(value);
   const sel = cur || value || '';
-  return `<div class="field full pick-field"><label>${label} <span class="req">required</span></label>
+  return `<div class="field full pick-field"><label>${label} ${required ? '<span class="req">required</span>' : '<span class="opt">optional</span>'}</label>
     <select name="${name}_pick">
-      <option value="" ${sel ? '' : 'selected'}>Choose from your list…</option>
+      <option value="" ${sel ? '' : 'selected'}>${required ? 'Choose from your list…' : '— None —'}</option>
       ${list.map((x) => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('')}
       <option value="__custom">+ New ${name} (type it)…</option>
     </select>
@@ -1058,7 +1075,7 @@ function openEdit(c) {
     return s === 'ocr' ? '<span class="src ocr">· auto-read from ID photo</span>' : s === 'folder' ? '<span class="src">· from folder name</span>' : '';
   };
   const opt = (list, v) => list.map((x) => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(x || '—')}</option>`).join('');
-  const lockedDate = c.sources?.op_date === 'folder';
+  const lockedDate = false;
   const lockedId = c.sources?.patient_id === 'folder';
   $('#layer').innerHTML = `
   <div class="modal-back" id="mb">
@@ -1082,6 +1099,7 @@ function openEdit(c) {
         ${pickField('diagnosis', 'Diagnosis', c.diagnosis, 'e.g. Displaced transverse patella fracture')}
         ${pickField('procedure', `Procedure ${src('procedure')}`, c.procedure, 'e.g. Patella cannulated screws',
           c.folder_parsed?.procedure && c.folder_parsed.procedure !== c.procedure ? `Folder name says “${esc(c.folder_parsed.procedure)}”.` : '')}
+        ${pickField('supplier', 'Supplier (implant company)', c.supplier, 'Company name', '', { required: false, extra: S.meta?.suppliers || [] })}
         <div class="field full"><label>Notes</label><textarea name="notes" placeholder="Approach, implants, complications, follow-up…">${esc(c.notes)}</textarea></div>
       </div>
       <div class="modal-f">
@@ -1115,7 +1133,8 @@ function openEdit(c) {
     b.innerHTML = '<span class="spin"></span> Reading…';
     try {
       const fresh = await api.post('/api/case/ocr?key=' + enc(c.key));
-      const o = fresh.ocr || {};
+      if (fresh.key && fresh.key !== c.key) { followCase(fresh, c.key); c.key = fresh.key; loadCases(); }
+      const o = { ...(fresh.ocr || {}), op_date: fresh.op_date_choices?.length ? '' : (fresh.sources?.op_date === 'ocr' ? fresh.op_date : (fresh.ocr || {}).op_date) };
       if (o.status !== 'ok') throw new Error(o.error || 'Could not read the ID photo');
       if (o.name_ar) form.name_ar.value = o.name_ar;
       if (o.dob) form.dob.value = o.dob;
@@ -1137,7 +1156,7 @@ function openEdit(c) {
         return;
       }
     }
-    ['name_ar', 'dob', 'sex', 'side', 'region', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id']
+    ['name_ar', 'dob', 'sex', 'side', 'region', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id', 'supplier']
       .forEach((k) => { if (form[k] && !form[k].disabled) fields[k] = form[k].value; });
     try {
       followCase(await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true }), c.key);
@@ -1326,7 +1345,7 @@ function openViewer(key, files, idx, opts = {}) {
     else if (a === 'zin') pz?.zoomAt(1.4);
     else if (a === 'zout') pz?.zoomAt(1 / 1.4);
     else if (a === 'fit') pz?.reset();
-    else if (a === 'rot') pz?.rotate();
+    else if (a === 'rot') turnImage();
     else if (a === 'inv') { V.adj.inv = V.adj.inv ? 0 : 1; applyAdj(); }
     else if (a === 'adj') $('#v-adj').classList.toggle('show');
     else if (a === 'open') api.post(`/api/open?key=${enc(V.key)}&name=${enc(V.files[V.i].name)}`).catch((err) => toast(err.message, true));
@@ -1337,6 +1356,7 @@ function openViewer(key, files, idx, opts = {}) {
         p[a] = f.name;
         const other = a === 'before' ? 'after' : 'before';
         if (p[other] === f.name) p[other] = undefined;
+        S.trayOn = V.key;
         rememberPick(V.key);
         toast(`${f.label} set as ${a.toUpperCase()}`);
         if (p.before && p.after) { closeViewer(); go(`${caseHash(V.key)}/compare?b=${enc(p.before)}&a=${enc(p.after)}`); }
@@ -1366,8 +1386,34 @@ function applyAdj() {
   $('[data-a="inv"]', V.el)?.classList.toggle('on', !!V.adj.inv);
 }
 
+// the viewer's rotate button turns the photo itself (saved a moment after the last click)
+function turnImage() {
+  const f = V.files[V.i];
+  if (!V.pz || !f) return;
+  V.pz.rotate();
+  if (f.kind !== 'image') { toast('Only photos can be turned for good', true); return; }
+  V.turn = { key: V.key, name: f.name, deg: ((V.turn?.name === f.name ? V.turn.deg : 0) + 90) % 360 };
+  clearTimeout(V.turnT);
+  V.turnT = setTimeout(saveTurn, 1200);
+}
+async function saveTurn() {
+  clearTimeout(V.turnT);
+  const t = V.turn;
+  V.turn = null;
+  if (!t || !t.deg) return;
+  try {
+    const c = await api.post(`/api/case/rotate?key=${enc(t.key)}&name=${enc(t.name)}&deg=${t.deg}`);
+    const nf = [...(c.files || []), ...(c.id_images || [])].find((x) => x.name === t.name);
+    if (V.files) for (const x of V.files) if (x.name === t.name && nf) x.mtime = nf.mtime;
+    if (S.current?.key === t.key) { S.current = c; if (!V.el && currentView === 'case') paintCase(); }
+    toast('Turned and saved');
+    loadCases();
+  } catch (e) { toast(e.message, true); }
+}
+
 function showViewer(i) {
   if (!V.el) return;
+  if (V.turn) saveTurn();
   const n = V.files.length;
   V.i = (i + n) % n;
   const f = V.files[V.i];
@@ -1408,6 +1454,7 @@ function showViewer(i) {
 
 function closeViewer(silent) {
   if (!V.el) return;
+  if (V.turn) saveTurn();
   V.pz?.destroy();
   V.el.remove();
   V.el = null; V.pz = null;
@@ -1574,7 +1621,7 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === '+' || e.key === '=') V.pz?.zoomAt(1.4);
     else if (e.key === '-') V.pz?.zoomAt(1 / 1.4);
     else if (e.key === '0') V.pz?.reset();
-    else if (e.key.toLowerCase() === 'r') V.pz?.rotate();
+    else if (e.key.toLowerCase() === 'r') turnImage();
     else if (e.key.toLowerCase() === 'i') { V.adj.inv = V.adj.inv ? 0 : 1; applyAdj(); }
     return;
   }
@@ -1608,6 +1655,10 @@ async function checkChanges() {
     if (currentView === 'case' && S.current && !$('#mb') && !S.labelEdit && !V.el) {
       const c = await api.get('/api/case?key=' + enc(S.current.key)).catch(() => null);
       if (c && currentView === 'case' && c.key === S.current.key) { S.current = c; const y = window.scrollY; paintCase(); window.scrollTo(0, y); }
+      else if (!c && currentView === 'case') {
+        const moved = S.cases.find((x) => x.patient_id && x.patient_id === S.current.patient_id);
+        if (moved) history.replaceState(null, '', caseHash(moved.key)), renderCase(moved.key);
+      }
     }
   } catch { /* server asleep or restarting */ }
 }
@@ -1618,6 +1669,12 @@ if (!BE) {
 }
 
 // ------------------------------------------------------------------ boot
+(function splash() {
+  const el = document.getElementById('splash');
+  if (!el) return;
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, Math.max(0, 1000 - performance.now()));
+})();
+
 (async function boot() {
   if (BE && !(await BE.ready())) return;   // phone: shows the Google sign-in screen instead
   try { await loadMeta(); } catch (e) { S.loadError = BE ? `Couldn't open Google Drive: ${e.message}` : 'The app server is not responding. Start it with “Start My Ortho Cases”.'; }

@@ -422,20 +422,20 @@
     put('name_en', [saved.name_en, 'saved']);
     put('patient_id', [parsed.patient_id, 'folder'], [saved.patient_id, 'saved'], [ocrOk ? ocr.patient_id : '', 'ocr']);
     put('dob', [saved.dob, 'saved'], [ocrOk ? ocr.dob : '', 'ocr']);
-    put('op_date', [parsed.date, 'folder'], [saved.op_date, 'saved'], [ocrOk ? ocr.op_date : '', 'ocr']);
+    put('op_date', [saved.op_date_confirmed ? saved.op_date : '', 'saved'], [parsed.date, 'folder'], [saved.op_date, 'saved'], [ocrOk ? ocr.op_date : '', 'ocr']);
     put('procedure', [saved.procedure, 'saved'], [parsed.procedure, 'folder']);
     let region = guessRegion(vals.procedure);
     if (region === 'Other') region = guessRegion(`${parsed.procedure} ${saved.diagnosis || ''}`);
     put('region', [saved.region, 'saved'], [region, 'auto']);
     put('diagnosis', [saved.diagnosis, 'saved'], [parsed.diagnosis, 'folder']);
-    for (const k of ['sex', 'side', 'hospital', 'notes']) put(k, [saved[k], 'saved']);
+    for (const k of ['sex', 'side', 'hospital', 'notes', 'supplier']) put(k, [saved[k], 'saved']);
     let age = vals.dob ? ageOn(vals.dob, vals.op_date) : null;
     let ageApprox = false;
     if (age === null && ocrOk && ocr.age_on_photo != null) { age = ocr.age_on_photo; ageApprox = true; }
     const counts = Object.fromEntries(VOC.stages.map((s) => [s.key, media.filter((f) => f.stage === s.key).length]));
     const cover = pickCover(media, saved.compare && typeof saved.compare === 'object' ? saved.compare : null);
     const out = {
-      key: fo.name, folder: fo.name, ...vals, age, age_approx: ageApprox, cover,
+      key: fo.name, folder: fo.name, folder_url: `https://drive.google.com/drive/folders/${fo.id}`, ...vals, age, age_approx: ageApprox, cover,
       cover_mtime: media.find((f) => f.name === cover)?.mtime || 0,
       counts, videos: media.filter((f) => f.kind === 'video').length, total: media.length,
       saved: Object.keys(saved).length > 0, verified: !!saved.verified,
@@ -487,10 +487,17 @@
     const { file, data } = await readInfoFresh(fo);
     const parsed = parseFolderName(fo.name);
     const fields = body.fields || {};
+    const shownDate = 'op_date' in fields ? buildCase(fo).op_date : '';
     for (const k of VOC.info_fields) {
       if (!(k in fields)) continue;
       let v = String(fields[k] ?? '').trim().slice(0, 4000);
-      if (k === 'op_date' && parsed.date) continue;
+      if (k === 'op_date') { // kept only when changed (or picked from the ID photo's list); the laptop renames the folder
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+        v = m ? isoDate(m[1], m[2], m[3]) : '';
+        if (v && (v !== shownDate || body.confirm_op_date)) { data.op_date = v; data.op_date_confirmed = true; }
+        else if (!v && !parsed.date) { delete data.op_date; delete data.op_date_confirmed; }
+        continue;
+      }
       if (k === 'patient_id' && parsed.patient_id) continue;
       if ((k === 'dob' || k === 'op_date') && v) {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -557,6 +564,28 @@
       id_matches_folder: best && folderId ? best === folderId : null,
       dob: top(dobs), age_on_photo: top(ages) ? +top(ages) : null,
     };
+  }
+  async function rotateFile(fo, name, deg) { // turns a photo in Drive for good (same file, new content)
+    const f = (D.files[fo.id] || []).find((x) => x.name === name);
+    if (!f) throw new Error('File not found');
+    if (!/^image\/(jpeg|png|webp)$/.test(f.mimeType || '')) throw new Error('Only photos can be turned');
+    const blob = await g(`/drive/v3/files/${f.id}`, { query: { alt: 'media' }, as: 'blob' });
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const r = ((deg % 360) + 360) % 360;
+    const swap = r === 90 || r === 270;
+    const cv = document.createElement('canvas');
+    cv.width = swap ? bmp.height : bmp.width; cv.height = swap ? bmp.width : bmp.height;
+    const x = cv.getContext('2d');
+    x.translate(cv.width / 2, cv.height / 2); x.rotate(r * Math.PI / 180); x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    const type = f.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+    const out = await new Promise((ok, bad) => cv.toBlob((b) => (b ? ok(b) : bad(new Error('Could not turn the photo'))), type, 0.92));
+    const meta = await g(`/upload/drive/v3/files/${f.id}`, {
+      method: 'PATCH', query: { uploadType: 'media', fields: FILE_FIELDS }, headers: { 'Content-Type': type }, body: out });
+    Object.assign(f, meta, { name: f.name });
+    for (const k of [...URLS.keys()]) if (k.startsWith(f.id + '~')) URLS.delete(k);
+    ORIG.delete(f.id);
+    FI = null;
+    saveData();
   }
   async function smallCopy(idf) { // a 2600-px JPEG of the photo, made on the phone
     const blob = await g(`/drive/v3/files/${idf.id}`, { query: { alt: 'media' }, as: 'blob' });
@@ -797,7 +826,7 @@
         return {
           app: APP_NAME, root: D.root ? `Google Drive › ${D.root.name}` : CFG.folderName, root_exists: !!D.root,
           stages: VOC.stages, categories: VOC.categories, views: VOC.views, regions: VOC.region_names,
-          today: nowIso().slice(0, 10), ocr: { ...OCRQ.state }, remote: true, drive: true,
+          today: nowIso().slice(0, 10), ocr: { ...OCRQ.state }, remote: true, drive: true, suppliers: VOC.suppliers || [],
         };
       }
       if (path === '/api/cases') {
@@ -823,6 +852,12 @@
         return buildCase(fo, true);
       }
       if (path === '/api/ocr/run') { await refresh(); startOcr(); return { started: true }; }
+      if (path === '/api/case/rotate') {
+        const fo = await caseOr404(url);
+        const q = new URLSearchParams(url.split('?')[1] || '');
+        await rotateFile(fo, q.get('name') || '', +q.get('deg') || 90);
+        return buildCase(fo, true);
+      }
       throw new Error('This only works in the laptop app.');
     },
   };

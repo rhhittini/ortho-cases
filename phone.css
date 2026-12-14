@@ -25,3 +25,8 @@
 
 /* videos open in the Drive app */
 .vp .msg .v-poster { max-width: min(80vw, 420px); max-height: 46vh; border-radius: 12px; opacity: .9; }
+
+/* the top of the home page: logo and photo a little lower, away from the status bar, with a softer shadow */
+.phone .hero-inner { padding-top: calc(max(14px, env(safe-area-inset-top)) + 18px); }
+.phone .hero-face { box-shadow: 0 4px 10px -6px rgba(8, 24, 34, .5); }
+.phone .hero-photo { -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 35%); mask-image: linear-gradient(90deg, transparent 0%, #000 35%); }
