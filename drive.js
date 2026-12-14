@@ -250,25 +250,29 @@
     for (const [name, re] of REGIONS) if (re.test(p)) return name;
     return 'Other';
   }
+  const ID_PREFIX = /^\s*\d{6,}\s*-\s*/;
   function parseFolderName(name) {
     const m = /^\s*(?:(\d{4})[.\-_ ](\d{1,2})[.\-_ ](\d{1,2}))?\s*(?:-\s*)?(.*?)\s*(?:-\s*(\d{6,}))?\s*$/.exec(name);
-    const out = { date: '', procedure: name.trim(), patient_id: '' };
+    const out = { date: '', diagnosis: '', procedure: name.trim(), patient_id: '' };
     if (!m) return out;
     if (m[1]) out.date = isoDate(m[1], m[2], m[3]);
-    out.procedure = (m[4] || '').replace(/^[ -]+|[ -]+$/g, '') || name.trim();
+    let middle = (m[4] || '').replace(/^[ -]+|[ -]+$/g, '');
+    const cut = middle.indexOf(' - ');   // "date - diagnosis - procedure - ID"
+    if (cut > 0) { out.diagnosis = middle.slice(0, cut).trim(); middle = middle.slice(cut + 3).trim(); }
+    out.procedure = middle || name.trim();
     out.patient_id = m[5] || '';
     return out;
   }
   function fileKind(name) {
     const [stem, e] = splitExt(name);
     const ext = e.toLowerCase();
-    const base = stem.trim().toLowerCase();
+    const base = stem.replace(ID_PREFIX, '').trim().toLowerCase();
     if (/^id\s*\d*$/.test(base) && (EXT.image.has(ext) || EXT.raw.has(ext))) return 'id';
     for (const k of ['image', 'raw', 'video', 'text']) if (EXT[k].has(ext)) return k;
     return 'other';
   }
   function classify(filename, kind) {
-    let s = splitExt(filename)[0].toLowerCase().replace(/[_\-.()]+/g, ' ');
+    let s = splitExt(filename)[0].replace(ID_PREFIX, '').toLowerCase().replace(/[_\-.()]+/g, ' ');
     s = s.split('intraoap').join('intraop ').split('intra op').join('intraop').split('intra-op').join('intraop');
     s = s.replace(/\bpost\s+op(\d*)\b/g, 'postop$1').replace(/\bpre\s+op(\d*)\b/g, 'preop$1').replace(/\b3\s*d\b/g, ' threed ');
     const tokens = s.match(/[a-z]+|\d+/g) || [];
@@ -423,7 +427,8 @@
     let region = guessRegion(vals.procedure);
     if (region === 'Other') region = guessRegion(`${parsed.procedure} ${saved.diagnosis || ''}`);
     put('region', [saved.region, 'saved'], [region, 'auto']);
-    for (const k of ['sex', 'side', 'diagnosis', 'hospital', 'notes']) put(k, [saved[k], 'saved']);
+    put('diagnosis', [saved.diagnosis, 'saved'], [parsed.diagnosis, 'folder']);
+    for (const k of ['sex', 'side', 'hospital', 'notes']) put(k, [saved[k], 'saved']);
     let age = vals.dob ? ageOn(vals.dob, vals.op_date) : null;
     let ageApprox = false;
     if (age === null && ocrOk && ocr.age_on_photo != null) { age = ocr.age_on_photo; ageApprox = true; }
@@ -553,13 +558,31 @@
       dob: top(dobs), age_on_photo: top(ages) ? +top(ages) : null,
     };
   }
+  async function smallCopy(idf) { // a 2600-px JPEG of the photo, made on the phone
+    const blob = await g(`/drive/v3/files/${idf.id}`, { query: { alt: 'media' }, as: 'blob' });
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const k = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    return new Promise((ok, bad) => cv.toBlob((b) => (b ? ok(b) : bad(new Error('Could not shrink the photo'))), 'image/jpeg', 0.85));
+  }
   async function readIdPhoto(fo) {
     const idf = idImage(fo.id);
     if (!idf) throw new Error('No ID photo in this folder');
-    const doc = await g(`/drive/v3/files/${idf.id}/copy`, {
-      method: 'POST', query: { ocrLanguage: 'ar', fields: 'id' }, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '~ortho-cases-ocr-temp (safe to delete)', mimeType: 'application/vnd.google-apps.document', parents: ['root'] }),
-    });
+    const meta = JSON.stringify({ name: '~ortho-cases-ocr-temp (safe to delete)', mimeType: 'application/vnd.google-apps.document', parents: ['root'] });
+    let doc;
+    if (+idf.size > 1500000 && EXT.image.has(splitExt(idf.name)[1].toLowerCase())) {
+      const img = await smallCopy(idf);
+      const fd = new FormData();
+      fd.append('metadata', new Blob([meta], { type: 'application/json' }));
+      fd.append('file', img, 'id.jpg');
+      doc = await g('/upload/drive/v3/files', { method: 'POST', query: { uploadType: 'multipart', ocrLanguage: 'ar', fields: 'id' }, body: fd });
+    } else {
+      doc = await g(`/drive/v3/files/${idf.id}/copy`, {
+        method: 'POST', query: { ocrLanguage: 'ar', fields: 'id' }, headers: { 'Content-Type': 'application/json' }, body: meta,
+      });
+    }
     let text = '';
     try { text = await g(`/drive/v3/files/${doc.id}/export`, { query: { mimeType: 'text/plain' }, as: 'text' }); }
     finally { g(`/drive/v3/files/${doc.id}`, { method: 'DELETE', as: 'raw' }).catch(() => {}); }

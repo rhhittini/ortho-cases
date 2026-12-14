@@ -674,7 +674,10 @@ function patientHtml(c) {
   return `
     <div class="patient-top">
       <div class="row"><div class="avatar"><img src="img/logo-mark-white.png" alt=""></div><div class="lbl">Patient</div></div>
-      ${c.name_ar ? `<div class="pname" dir="auto">${esc(c.name_ar)}</div>` : `<div class="pname missing">${c.ocr_state === 'no_id' ? 'No ID photo in this folder' : 'Name not available yet'}</div>`}
+      <div class="pname-row">
+        ${c.name_ar ? `<div class="pname" dir="auto">${esc(c.name_ar)}</div>` : `<div class="pname missing">${c.ocr_state === 'no_id' ? 'No ID photo in this folder' : 'Name not available yet'}</div>`}
+        ${idFile ? `<button class="id-chip" id="id-chip" title="Show the ID photo"><img src="${thumbUrl(c.key, idFile.name, idFile.mtime, 240)}" alt="ID photo"><span>ID</span></button>` : ''}
+      </div>
       ${banner}
     </div>
     <dl class="facts">
@@ -685,9 +688,6 @@ function patientHtml(c) {
       ${fact('calendar', 'Operation date', c.op_date ? esc(fmtDate(c.op_date)) : '', 'op_date')}
       ${c.sex ? fact('user', 'Sex', esc(c.sex), 'sex', ' ') : ''}
     </dl>
-    ${idFile ? `<div class="id-photo"><div class="frame" id="id-frame" title="Click to reveal">
-        <img src="${thumbUrl(c.key, idFile.name, idFile.mtime, 640)}" alt="ID photo">
-        <div class="veil">${icon('eye', 'sm')} Show ID photo</div></div></div>` : ''}
     ${notes}
     <div class="side-section"><div class="folder-line">${icon('folder', 'sm')}<span>${esc(c.folder)}</span></div></div>`;
 }
@@ -699,25 +699,22 @@ function bindPatient(c) {
     try {
       const fields = { name_ar: c.name_ar, dob: c.dob };
       if (c.sources?.op_date === 'ocr') fields.op_date = c.op_date;
-      S.current = await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true });
+      followCase(await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true }), c.key);
       toast('Details confirmed and saved');
       paintCase();
       loadCases();
     } catch (e) { toast(e.message, true); }
   });
-  const fr = $('#id-frame');
-  fr?.addEventListener('click', () => {
-    if (!fr.classList.contains('show')) { fr.classList.add('show'); return; }
-    openViewer(c.key, c.id_images.map((f) => ({ ...f, label: 'ID photo', stage: 'other' })), 0, { noCompare: true });
-  });
+  $('#id-chip')?.addEventListener('click', () =>
+    openViewer(c.key, c.id_images.map((f) => ({ ...f, label: 'ID photo', stage: 'other' })), 0, { noCompare: true }));
 }
 
 // gallery ------------------------------------------------------------
 function paintGallery() {
   const c = S.current;
   const ctrl = $('#label-ctrl');
-  const nRen = c.rename_plan?.length || 0;
-  const nOrig = Object.keys(c.original_names || {}).length;
+  const nRen = (c.rename_plan?.length || 0) + (c.folder_to ? 1 : 0);
+  const nOrig = Object.keys(c.original_names || {}).length + (c.original_folder ? 1 : 0);
   ctrl.innerHTML = S.labelEdit
     ? `<button class="btn sm" id="lbl-cancel">Cancel</button><button class="btn sm primary" id="lbl-save">${icon('check', 'sm')} Save labels</button>`
     : [
@@ -814,6 +811,14 @@ async function saveLabels() {
     paintCase();
     loadCases();
   } catch (e) { toast(e.message, true); }
+}
+
+// after a save or rename the folder (= the case key) may have a new name
+function followCase(c, oldKey) {
+  S.current = c;
+  S.pick[c.key] = pickFrom(c);
+  if (oldKey && c.key !== oldKey && currentView === 'case') history.replaceState(null, '', caseHash(c.key));
+  if (c.note) toast(c.note, true);
 }
 
 // Before / After picks are saved to the case right away: the AFTER image is the case's card picture,
@@ -942,23 +947,24 @@ const renameRows = (plan) => `<table class="ren-table"><tbody>${plan.map((p) => 
   <tr><td class="old">${esc(p.from)}</td><td class="arrow">${icon('right', 'sm')}</td>
       <td class="new"><i class="dot ${p.stage || 'other'}"></i>${esc(p.to)}</td></tr>`).join('')}</tbody></table>`;
 
+const folderRow = (from, to) => to ? `<div class="note">${icon('folder', 'sm')}<span>Folder: <b>${esc(from)}</b> → <b>${esc(to)}</b></span></div>` : '';
 function openRename(c) {
   const unsorted = c.files.filter((f) => f.category === 'unsorted').length;
   const notes = [
-    unsorted ? `<div class="note">${icon('tag', 'sm')}<span><b>${plural(unsorted, 'unsorted file')}</b> will keep ${unsorted === 1 ? 'its name' : 'their names'}. Label ${unsorted === 1 ? 'it' : 'them'} with <b>Edit labels</b> first, then standardize again.</span></div>` : '',
+    folderRow(c.folder, c.folder_to),
+    unsorted ? `<div class="note">${icon('tag', 'sm')}<span><b>${plural(unsorted, 'unsorted picture')}</b> will be named “Image”. Label ${unsorted === 1 ? 'it' : 'them'} with <b>Edit labels</b> first for a proper name.</span></div>` : '',
     c.rename_skipped?.length ? `<div class="note warn">${icon('alert', 'sm')}<span>Skipped: ${c.rename_skipped.map((s) => `${esc(s.name)} (${esc(s.reason)})`).join(', ')}</span></div>` : '',
-    `<div class="note">${icon('shield', 'sm')}<span>The ID photo is not renamed. The old names are remembered, so <b>Restore original names</b> can undo this.</span></div>`,
+    `<div class="note">${icon('shield', 'sm')}<span>The old names are remembered, so <b>Restore original names</b> can undo this.</span></div>`,
   ].join('');
   simpleModal({
-    title: 'Standardize file names',
+    title: 'Standardize names',
     sub: esc(c.folder),
     body: `${renameRows(c.rename_plan)}${notes}`,
-    confirm: `${icon('check', 'sm')} Rename ${plural(c.rename_plan.length, 'file')}`,
+    confirm: `${icon('check', 'sm')} Rename ${plural(c.rename_plan.length, 'file')}${c.folder_to ? ' + folder' : ''}`,
     onConfirm: async () => {
       const r = await api.post('/api/case/rename?key=' + enc(c.key));
-      S.current = r.case;
-      S.pick[c.key] = pickFrom(r.case);
-      toast(`Renamed ${plural(r.renamed, 'file')}`);
+      followCase(r.case, c.key);
+      toast(`Renamed ${plural(r.renamed, 'file')}${r.case.key !== c.key ? ' and the folder' : ''}`);
       paintCase();
       loadCases();
     },
@@ -977,8 +983,7 @@ function openRestore(c) {
     confirm: `${icon('refresh', 'sm')} Restore ${plural(plan.length, 'name')}`,
     onConfirm: async () => {
       const r = await api.post('/api/case/restore-names?key=' + enc(c.key));
-      S.current = r.case;
-      S.pick[c.key] = pickFrom(r.case);
+      followCase(r.case, c.key);
       toast(`Restored ${plural(r.restored, 'original name')}`);
       paintCase();
       loadCases();
@@ -989,22 +994,24 @@ function openRestore(c) {
 async function openRenameAll() {
   let r;
   try { r = await api.get('/api/rename-plan-all'); } catch (e) { toast(e.message, true); return; }
-  if (!r.files) { toast('All file names are already standard'); return; }
+  if (!r.files && !r.folders) { toast('All names are already standard'); return; }
   const body = `
-    <p class="lead">${plural(r.files, 'file')} in ${plural(r.cases.filter((x) => x.plan.length).length, 'case')} will be renamed. Unsorted files and ID photos keep their names.</p>
-    ${r.cases.filter((x) => x.plan.length).map((x) => `
-      <details class="ren-case"><summary><b>${esc(x.case)}</b><span>${plural(x.plan.length, 'file')}${x.unsorted ? ` · ${x.unsorted} unsorted kept` : ''}</span></summary>
-      ${renameRows(x.plan)}</details>`).join('')}
+    <p class="lead">${plural(r.files, 'file')} and ${plural(r.folders, 'case folder')} will be renamed:
+      files become <b>ID - label</b> (e.g. “9571008759 - Fracture X-ray - AP.jpg”, “9571008759 - ID.jpg”),
+      folders become <b>date - diagnosis - procedure - ID</b>.</p>
+    ${r.cases.map((x) => `
+      <details class="ren-case"><summary><b>${esc(x.case)}</b><span>${plural(x.plan.length, 'file')}${x.folder_to ? ' + folder' : ''}</span></summary>
+      ${folderRow(x.case, x.folder_to)}${renameRows(x.plan)}</details>`).join('')}
     <div class="note">${icon('shield', 'sm')}<span>Each case remembers its old names, so you can undo it per case with <b>Restore original names</b>.</span></div>`;
   simpleModal({
-    title: 'Standardize file names in all cases',
+    title: 'Standardize names in all cases',
     sub: esc(S.meta?.root || ''),
     body,
-    confirm: `${icon('check', 'sm')} Rename ${plural(r.files, 'file')}`,
+    confirm: `${icon('check', 'sm')} Rename ${plural(r.files, 'file')} + ${plural(r.folders, 'folder')}`,
     onConfirm: async () => {
       const res = await api.post('/api/rename-all');
       if (res.errors?.length) toast(`${res.errors.length} case(s) could not be renamed: ${res.errors[0].error}`, true);
-      toast(`Renamed ${plural(res.renamed, 'file')} in ${plural(res.cases, 'case')}`);
+      toast(`Renamed ${plural(res.renamed, 'file')} and ${plural(res.folders, 'folder')}`);
       await loadCases();
     },
   });
@@ -1133,7 +1140,7 @@ function openEdit(c) {
     ['name_ar', 'dob', 'sex', 'side', 'region', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id']
       .forEach((k) => { if (form[k] && !form[k].disabled) fields[k] = form[k].value; });
     try {
-      S.current = await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true });
+      followCase(await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true }), c.key);
       closeModal();
       toast('Saved to case-info.json');
       paintCase();

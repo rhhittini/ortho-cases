@@ -627,3 +627,11 @@ body.remote .pc-only { display: none !important; }
 .notes-text .src-note { font-size: 11.5px; color: var(--text-3); }
 
 .tray .btn.saved { opacity: .85; }
+
+/* ID photo: a small blurred chip next to the patient name */
+.pname-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.pname-row .pname { margin-top: 0; flex: 1; min-width: 0; }
+.id-chip { position: relative; flex: none; height: 32px; width: 52px; padding: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--ink-2); cursor: pointer; }
+.id-chip img { width: 100%; height: 100%; object-fit: cover; filter: blur(4px) saturate(.6); transform: scale(1.15); }
+.id-chip span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .08em; background: rgba(10, 19, 25, .35); }
+.id-chip:hover span { background: rgba(10, 19, 25, .55); }
