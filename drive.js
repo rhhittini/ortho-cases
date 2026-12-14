@@ -317,7 +317,7 @@
     const media = [], ids = [], notes = [];
     for (const f of D.files[fid] || []) {
       const name = f.name, low = name.toLowerCase();
-      if (SKIP.has(low) || low.startsWith('~') || low.startsWith('.') || low.endsWith('.tmp')) continue;
+      if (SKIP.has(low) || low.startsWith('~') || low.startsWith('.') || low.endsWith('.tmp') || /^case-info\b.*\.json$/.test(low)) continue;
       if ((f.mimeType || '').startsWith('application/vnd.google-apps')) continue;
       const kind = fileKind(name);
       const base = { name, kind, ext: splitExt(name)[1].toLowerCase(), size: +f.size || 0, mtime: Math.floor(Date.parse(f.modifiedTime) / 1000) || 0 };
