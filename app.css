@@ -620,7 +620,15 @@ body.remote .pc-only { display: none !important; }
 
 /* diagnosis / procedure required + pickers */
 .field label .req { font-weight: 500; font-size: 11px; color: var(--warn); }
-.pick-field input { margin-top: 2px; }
+.pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pick-row select { flex: 1; min-width: 0; }
+.pick-row input { flex: 1 0 100%; }
+.pick-del { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--text-3); cursor: pointer; }
+.pick-del:hover { background: var(--surface-2); color: var(--text); }
+.pick-add { position: relative; align-self: flex-start; width: 26px; height: 26px; display: grid; place-items: center; padding: 0 0 2px; border: 0; border-radius: 50%;
+  background: #1a73e8; color: #fff; font-size: 19px; font-weight: 500; line-height: 1; cursor: pointer; }
+.pick-add::after { content: ''; position: absolute; inset: -8px; } /* easy to hit with a finger */
+.pick-add:hover { background: #1558b0; }
 .cc-meta .need { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 1px 6px; font-weight: 500; }
 .warn-link { color: var(--warn); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
 

@@ -759,9 +759,9 @@ function patientHtml(c) {
   const ageVal = c.age !== null && c.age !== undefined ? `${c.age_approx ? '~' : ''}${c.age} <small>years at surgery</small>` : '';
   const idFile = c.id_images?.[0];
   const notes = [
-    c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text">${esc(c.diagnosis)}</div></div>`
+    c.diagnosis ? `<div class="side-section"><h4>${icon('scalpel', 'sm')} ${splitMany(c.diagnosis).length > 1 ? 'Diagnoses' : 'Diagnosis'}</h4><div class="notes-text">${splitMany(c.diagnosis).map(esc).join('<br>')}</div></div>`
       : `<div class="side-section"><h4>${icon('scalpel', 'sm')} Diagnosis</h4><div class="notes-text"><a href="#" class="warn-link" id="add-dx">${icon('alert', 'sm')} Not set yet: add it</a></div></div>`,
-    `<div class="side-section"><h4>${icon('scalpel', 'sm')} Procedure</h4><div class="notes-text">${esc(c.procedure)}${c.sources?.procedure === 'folder' ? ' <span class="src-note">(from folder name)</span>' : ''}</div></div>`,
+    `<div class="side-section"><h4>${icon('scalpel', 'sm')} ${splitMany(c.procedure).length > 1 ? 'Procedures' : 'Procedure'}</h4><div class="notes-text">${splitMany(c.procedure).map(esc).join('<br>')}${c.sources?.procedure === 'folder' ? ' <span class="src-note">(from folder name)</span>' : ''}</div></div>`,
     c.supplier ? `<div class="side-section"><h4>${icon('tag', 'sm')} Supplier</h4><div class="notes-text" dir="auto">${esc(c.supplier)}</div></div>` : '',
     c.notes ? `<div class="side-section"><h4>${icon('edit', 'sm')} Notes</h4><div class="notes-text">${esc(c.notes)}</div></div>` : '',
     ...(c.notes_files || []).map((n) => `<div class="side-section"><h4>${icon('file', 'sm')} ${esc(n.name)}</h4><div class="notes-text">${esc(n.text)}</div></div>`),
@@ -1122,38 +1122,64 @@ async function openRenameAll() {
   });
 }
 
-// diagnosis / procedure: a list of everything used before, or a new one typed in
-function usedValues(field) {
+// diagnosis / procedure: a list of everything used before, or a new one typed in.
+// A case can have several: they are kept in one text, "Both bone fracture + Monteggia".
+const splitMany = (v) => String(v || '').split(/\s+\+\s+/).map((x) => x.trim()).filter(Boolean);
+function usedValues(field, many) {
   const seen = new Map();
   for (const c of S.cases) {
-    const v = String(c[field] || '').trim();
-    if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+    for (const v of many ? splitMany(c[field]) : [String(c[field] || '').trim()]) {
+      if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+    }
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
-function pickField(name, label, value, placeholder, hint = '', { required = true, extra = [] } = {}) {
-  const list = usedValues(name);
-  for (const x of extra) if (!list.some((y) => y.toLowerCase() === x.toLowerCase())) list.push(x);
-  const cur = list.find((x) => x.toLowerCase() === String(value || '').trim().toLowerCase());
-  if (value && !cur) list.unshift(value);
+function pickRow(name, value, list, placeholder, required, added) {
+  const cur = list.find((x) => x.toLowerCase() === String(value || '').toLowerCase());
   const sel = cur || value || '';
-  return `<div class="field full pick-field"><label>${label} ${required ? '<span class="req">required</span>' : '<span class="opt">optional</span>'}</label>
-    <select name="${name}_pick">
+  return `<div class="pick-row"><select aria-label="${name}">
       <option value="" ${sel ? '' : 'selected'}>${required ? 'Choose from your list…' : '— None —'}</option>
-      ${list.map((x) => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      ${(value && !cur ? [value, ...list] : list).map((x) => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('')}
       <option value="__custom">+ New ${name} (type it)…</option>
     </select>
-    <input name="${name}" type="text" value="${esc(sel)}" placeholder="${esc(placeholder)}" style="display:none">
+    ${added ? `<button type="button" class="pick-del" title="Remove this ${name}" aria-label="Remove this ${name}">${icon('x', 'sm')}</button>` : ''}
+    <input type="text" value="${esc(sel)}" placeholder="${esc(placeholder)}" aria-label="New ${name}" style="display:none"></div>`;
+}
+function pickField(name, label, value, placeholder, hint = '', { required = true, extra = [], many = false } = {}) {
+  const list = usedValues(name, many);
+  for (const x of extra) if (!list.some((y) => y.toLowerCase() === x.toLowerCase())) list.push(x);
+  const vals = many ? splitMany(value) : [value || ''];
+  if (!vals.length) vals.push('');
+  return `<div class="field full pick-field" data-pick="${name}"><label>${label} ${required ? '<span class="req">required</span>' : '<span class="opt">optional</span>'}</label>
+    ${vals.map((v, i) => pickRow(name, v, list, placeholder, required, i > 0)).join('')}
+    ${many ? `<button type="button" class="pick-add" title="Add another ${name}" aria-label="Add another ${name}">+</button>` : ''}
     ${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
 }
+function pickValue(form, name) { // what is chosen, each one once
+  const seen = new Set();
+  return $$(`[data-pick="${name}"] .pick-row input`, form).map((i) => i.value.trim())
+    .filter((v) => v && !seen.has(v.toLowerCase()) && seen.add(v.toLowerCase())).join(' + ');
+}
 function wirePickFields(form) {
-  $$('.pick-field select', form).forEach((sel) => {
-    const input = form[sel.name.replace(/_pick$/, '')];
-    sel.addEventListener('change', () => {
-      const custom = sel.value === '__custom';
-      input.style.display = custom ? '' : 'none';
-      input.value = custom ? '' : sel.value;
-      if (custom) input.focus();
+  $$('.pick-field', form).forEach((box) => {
+    const name = box.dataset.pick;
+    const wire = (row) => {
+      const sel = $('select', row), input = $('input', row);
+      sel.addEventListener('change', () => {
+        const custom = sel.value === '__custom';
+        input.style.display = custom ? '' : 'none';
+        input.value = custom ? '' : sel.value;
+        if (custom) input.focus();
+      });
+      $('.pick-del', row)?.addEventListener('click', () => row.remove());
+    };
+    $$('.pick-row', box).forEach(wire);
+    const add = $('.pick-add', box);
+    add?.addEventListener('click', () => {
+      add.insertAdjacentHTML('beforebegin', pickRow(name, '', usedValues(name, true), `Another ${name}`, true, true));
+      const row = add.previousElementSibling;
+      wire(row);
+      $('select', row).focus();
     });
   });
 }
@@ -1185,9 +1211,9 @@ function openEdit(c) {
         <div class="field"><label>Sex</label><select name="sex">${opt(['', 'Male', 'Female'], c.sex)}</select></div>
         <div class="field"><label>Side</label><select name="side">${opt(['', 'Left', 'Right', 'Bilateral'], c.side)}</select></div>
         <div class="field"><label>Region ${src('region')}</label><select name="region">${opt(S.meta?.regions || [], c.region)}</select></div>
-        ${pickField('diagnosis', 'Diagnosis', c.diagnosis, 'e.g. Displaced transverse patella fracture')}
+        ${pickField('diagnosis', 'Diagnosis', c.diagnosis, 'e.g. Displaced transverse patella fracture', '', { many: true })}
         ${pickField('procedure', `Procedure ${src('procedure')}`, c.procedure, 'e.g. Patella cannulated screws',
-          c.folder_parsed?.procedure && c.folder_parsed.procedure !== c.procedure ? `Folder name says “${esc(c.folder_parsed.procedure)}”.` : '')}
+          c.folder_parsed?.procedure && c.folder_parsed.procedure !== c.procedure ? `Folder name says “${esc(c.folder_parsed.procedure)}”.` : '', { many: true })}
         ${pickField('supplier', 'Supplier (implant company)', c.supplier, 'Company name', '', { required: false, extra: S.meta?.suppliers || [] })}
         <div class="field full"><label>Notes</label><textarea name="notes" placeholder="Approach, implants, complications, follow-up…">${esc(c.notes)}</textarea></div>
       </div>
@@ -1238,14 +1264,15 @@ function openEdit(c) {
     e.preventDefault();
     const fields = {};
     for (const k of ['diagnosis', 'procedure']) {
-      if (!form[k].value.trim() && !c.gaps_na?.includes(k)) {
+      if (!pickValue(form, k) && !c.gaps_na?.includes(k)) {
         toast(`Please choose or type the ${k}.`, true);
-        const sel = form[k + '_pick'];
-        (sel.value === '__custom' ? form[k] : sel).focus();
+        const row = $(`[data-pick="${k}"] .pick-row`, form);
+        $($('select', row).value === '__custom' ? 'input' : 'select', row).focus();
         return;
       }
     }
-    ['name_ar', 'dob', 'sex', 'side', 'region', 'diagnosis', 'procedure', 'notes', 'op_date', 'patient_id', 'supplier']
+    for (const k of ['diagnosis', 'procedure', 'supplier']) fields[k] = pickValue(form, k);
+    ['name_ar', 'dob', 'sex', 'side', 'region', 'notes', 'op_date', 'patient_id']
       .forEach((k) => { if (form[k] && !form[k].disabled) fields[k] = form[k].value; });
     try {
       followCase(await api.post('/api/case/save?key=' + enc(c.key), { fields, verified: true }), c.key);

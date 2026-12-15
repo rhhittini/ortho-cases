@@ -546,7 +546,12 @@
   let WRITES = 0; // a refresh that overlapped a rename is done again
 
   // ---- standard names, same rules as rename_plan / standardize in server.py
-  const namePart = (t) => String(t || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+-\s+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .-]+|[ .-]+$/g, '').slice(0, 80);
+  const namePart = (t) => {
+    let items = cleanPart(t).split(' + '); // several diagnoses / procedures: whole ones only, as in server.py
+    while (items.length > 1 && items.join(' + ').length > 60) items = items.slice(0, -1);
+    return items.join(' + ').slice(0, 80);
+  };
+  const cleanPart = (t) => String(t || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+-\s+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .-]+|[ .-]+$/g, '');
   const standardStem = (label) => label.replaceAll(' · ', ' - ').replace(/ #(\d+)$/, ' $1').replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
   const validPid = (p) => (/^\d{6,}$/.test(p || '') ? p : '');
   function standardFolder(c) {
