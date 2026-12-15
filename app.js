@@ -188,10 +188,14 @@ function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const m = path.match(/^\/case\/([^/]+)(\/compare)?$/);
   if (currentView === 'home') S.homeScroll = window.scrollY;
+  if (currentView === 'missing') S.missScroll = window.scrollY;
   if (m) {
     const key = decodeURIComponent(m[1]);
     if (m[2]) { currentView = 'compare'; renderCompare(key, new URLSearchParams(query)); }
     else { currentView = 'case'; renderCase(key); }
+  } else if (path === '/missing') {
+    currentView = 'missing';
+    renderMissing();
   } else {
     currentView = 'home';
     renderHome();
@@ -219,6 +223,7 @@ async function loadCases() {
     S.loadError = e.message;
   }
   if (currentView === 'home') updateHome();
+  if (currentView === 'missing') paintMissing();
   if (S.ocr?.running) pollOcr();
 }
 let ocrTimer = 0;
@@ -338,6 +343,7 @@ function renderHome() {
             <button data-v="grid" title="Cards">${icon('grid', 'sm')}</button>
             <button data-v="list" title="List">${icon('list', 'sm')}</button>
           </div>
+          <a class="btn tb-missing" href="#/missing" title="Cases that lack essential details or pictures">${icon('alert', 'sm')} Show missing</a>
         </div>
       </div>
       <div id="ocr-banner"></div>
@@ -548,6 +554,73 @@ function listView(list) {
 }
 
 // ------------------------------------------------------------------ CASE PAGE
+// ------------------------------------------------------------------ MISSING: cases that lack an essential
+const GAPS = [['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['id_photo', 'ID photo'], ['patient_info', 'Patient info'],
+  ['fracture', 'Fracture images'], ['postop', 'Post-op images'], ['followup', 'Follow-up images']];
+const GAP_LABEL = Object.fromEntries(GAPS);
+const INFO_LABEL = { name_ar: 'name', patient_id: 'ID number', dob: 'date of birth', op_date: 'operation date' };
+
+async function renderMissing() {
+  document.title = 'Missing — My Ortho Cases';
+  $('#app').innerHTML = `<div class="case-page">${topbar()}<div class="wrap missing-page">
+    <h1>Missing</h1>
+    <p class="lead">Every case needs a diagnosis, a procedure, an ID photo with the patient's info, and fracture, post-op and follow-up images.
+      Press <b>Not available</b> to stop asking for something.</p>
+    <div id="miss"><div class="empty"><span class="spin" style="margin:0 auto;color:var(--brand)"></span></div></div></div></div>`;
+  if (!S.loaded) await loadCases(); else paintMissing();
+  window.scrollTo(0, S.missScroll || 0);
+}
+
+function paintMissing() {
+  const box = $('#miss');
+  if (!box) return;
+  if (S.loadError) { box.innerHTML = `<div class="empty"><p>${esc(S.loadError)}</p></div>`; return; }
+  const list = S.missNA ? 'gaps_na' : 'gaps';
+  const all = sortedCases(S.cases.filter((c) => c[list]?.length));
+  const nNA = S.cases.reduce((n, c) => n + (c.gaps_na?.length || 0), 0);
+  const types = GAPS.map(([k, label]) => [k, label, all.filter((c) => c[list].includes(k)).length]).filter((t) => t[2]);
+  if (!types.some((t) => t[0] === S.missType)) S.missType = '';
+  const rows = S.missType ? all.filter((c) => c[list].includes(S.missType)) : all;
+  const chip = (k, label, n) => `<button class="chip ${S.missType === k ? 'on' : ''}" data-type="${k}">${label} <span class="n">${n}</span></button>`;
+  const item = (c, k) => {
+    const more = k === 'patient_info' && c.info_gaps?.length ? `: ${c.info_gaps.map((x) => INFO_LABEL[x]).join(', ')}` : '';
+    return `<li><span>${esc(GAP_LABEL[k] + more)}</span>
+      <button class="btn sm" data-na="${k}" data-key="${esc(c.key)}">${S.missNA ? 'Ask for it again' : 'Not available'}</button></li>`;
+  };
+  box.innerHTML = `
+    <div class="regions">${chip('', 'All', all.length)}${types.map((t) => chip(...t)).join('')}</div>
+    <div class="result-meta"><span>${S.missNA ? `${plural(nNA, 'item')} marked not available` : `<b>${plural(rows.length, 'case')}</b> with something missing`}</span>
+      ${nNA || S.missNA ? `<a href="#" id="miss-na">${S.missNA ? 'Back to missing' : `Show not available (${nNA})`}</a>` : ''}</div>
+    ${rows.length ? `<div class="miss-list">${rows.map((c) => `
+      <article class="miss-row">
+        <a class="miss-case" href="${caseHash(c.key)}">
+          ${c.cover ? `<img data-fade loading="lazy" decoding="async" src="${thumbUrl(c.key, c.cover, c.cover_mtime, 240)}" alt="">` : '<span class="ph"></span>'}
+          <span class="miss-t"><b>${esc(c.diagnosis || c.procedure)}</b>
+            ${c.diagnosis && c.procedure ? `<span>${esc(c.procedure)}</span>` : ''}
+            ${c.name_ar ? `<span dir="auto">${esc(c.name_ar)}</span>` : ''}
+            <small>${[c.op_date ? fmtDate(c.op_date) : 'No date', c.patient_id].filter(Boolean).map(esc).join(' · ')}</small>
+            ${c.unsorted && !S.missNA ? `<small class="hint">${plural(c.unsorted, 'unlabelled picture')}: label it and it may fill a gap</small>` : ''}</span>
+        </a>
+        <ul>${c[list].filter((k) => !S.missType || k === S.missType).map((k) => item(c, k)).join('')}</ul>
+      </article>`).join('')}</div>`
+    : `<div class="empty"><h3>${S.missNA ? 'Nothing is marked not available' : 'Nothing is missing'}</h3></div>`}`;
+  $$('[data-type]', box).forEach((b) => b.addEventListener('click', () => { S.missType = b.dataset.type; paintMissing(); }));
+  $('#miss-na')?.addEventListener('click', (e) => { e.preventDefault(); S.missNA = !S.missNA; S.missType = ''; paintMissing(); window.scrollTo(0, 0); });
+  $$('[data-na]', box).forEach((b) => b.addEventListener('click', () => { b.disabled = true; markNA(b.dataset.key, b.dataset.na, !S.missNA, b); }));
+}
+
+let naQueue = Promise.resolve(); // one save at a time: quick presses on the same case must not overwrite each other
+function markNA(key, gap, on, btn) {
+  naQueue = naQueue.then(async () => {
+    try {
+      const r = await api.post('/api/case/save?key=' + enc(key), { not_available: { [gap]: on } });
+      const c = S.cases.find((x) => x.key === key);
+      if (c) Object.assign(c, { gaps: r.gaps, gaps_na: r.gaps_na, missing: r.missing });
+      if (currentView === 'missing') paintMissing();
+    } catch (e) { btn.disabled = false; toast(e.message, true); }
+  });
+}
+
 function topbar(extra = '') {
   return `<header class="topbar"><div class="topbar-in">
     <a class="back" href="#/">${icon('back')} All cases</a>
@@ -1149,7 +1222,7 @@ function openEdit(c) {
     e.preventDefault();
     const fields = {};
     for (const k of ['diagnosis', 'procedure']) {
-      if (!form[k].value.trim()) {
+      if (!form[k].value.trim() && !c.gaps_na?.includes(k)) {
         toast(`Please choose or type the ${k}.`, true);
         const sel = form[k + '_pick'];
         (sel.value === '__custom' ? form[k] : sel).focus();
@@ -1632,7 +1705,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') go(caseHash(S.current.key));
     if (e.key === '0') Object.values(C.panes).forEach((pz) => pz?.reset());
   }
-  if (currentView === 'case' && e.key === 'Escape') go('#/');
+  if ((currentView === 'case' || currentView === 'missing') && e.key === 'Escape') go('#/');
 });
 
 // keep the local server alive while the window is open

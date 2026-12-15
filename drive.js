@@ -434,15 +434,25 @@
     if (age === null && ocrOk && ocr.age_on_photo != null) { age = ocr.age_on_photo; ageApprox = true; }
     const counts = Object.fromEntries(VOC.stages.map((s) => [s.key, media.filter((f) => f.stage === s.key).length]));
     const cover = pickCover(media, saved.compare && typeof saved.compare === 'object' ? saved.compare : null);
+    const ocrState = !idf ? 'no_id' : ocr ? (ocr.status || 'error') : (OCRQ.queued.has(fo.id) ? 'pending' : 'unread');
+    // what the case lacks: same rules as find_gaps in server.py
+    const cats = new Set(media.filter((f) => f.kind === 'image' || f.kind === 'raw').map((f) => f.category));
+    const infoGaps = ['pending', 'unread'].includes(ocrState) ? [] : ['name_ar', 'patient_id', 'dob', 'op_date'].filter((k) => !vals[k]);
+    const have = { diagnosis: vals.diagnosis, procedure: vals.procedure, id_photo: idf, patient_info: !infoGaps.length,
+      fracture: VOC.fracture_cats.some((k) => cats.has(k)), postop: cats.has('postop'), followup: cats.has('followup') };
+    const gaps = VOC.essentials.filter((k) => !have[k]);
+    const na = Array.isArray(saved.not_available) ? saved.not_available : [];
     const out = {
       key: fo.name, folder: fo.name, folder_url: `https://drive.google.com/drive/folders/${fo.id}`, ...vals, age, age_approx: ageApprox, cover,
       cover_mtime: media.find((f) => f.name === cover)?.mtime || 0,
       counts, videos: media.filter((f) => f.kind === 'video').length, total: media.length,
       saved: Object.keys(saved).length > 0, verified: !!saved.verified,
-      ocr_state: !idf ? 'no_id' : ocr ? (ocr.status || 'error') : (OCRQ.queued.has(fo.id) ? 'pending' : 'unread'),
+      ocr_state: ocrState,
       sources: src,
       op_date_photo: ocrOk && ocr.op_date && ocr.op_date !== vals.op_date ? ocr.op_date : '',
-      missing: ['diagnosis', 'procedure'].filter((k) => !vals[k]),
+      missing: ['diagnosis', 'procedure'].filter((k) => !vals[k] && !na.includes(k)),
+      gaps: gaps.filter((k) => !na.includes(k)), gaps_na: gaps.filter((k) => na.includes(k)), info_gaps: infoGaps,
+      unsorted: media.filter((f) => f.category === 'unsorted' && (f.kind === 'image' || f.kind === 'raw')).length,
     };
     if (detail) {
       Object.assign(out, {
@@ -521,6 +531,12 @@
       data.compare = Object.fromEntries(Object.entries(body.compare).filter(([k, v]) => ['before', 'after', 'layout'].includes(k) && v).map(([k, v]) => [k, String(v)]));
     }
     if (body.verified !== undefined && body.verified !== null) data.verified = !!body.verified;
+    if (body.not_available && typeof body.not_available === 'object') { // {followup: true} hides it, false shows it again
+      const na = new Set(Array.isArray(data.not_available) ? data.not_available : []);
+      for (const [k, on] of Object.entries(body.not_available)) { if (on) na.add(k); else na.delete(k); }
+      data.not_available = VOC.essentials.filter((k) => na.has(k));
+      if (!data.not_available.length) delete data.not_available;
+    }
     await writeInfo(fo, file, data);
     return buildCase(fo, true);
   }

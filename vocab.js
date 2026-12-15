@@ -207,5 +207,19 @@ window.MOC_VOCAB = {
   "النخيل",
   "ميس الريم",
   "تيكساس"
+ ],
+ "essentials": [
+  "diagnosis",
+  "procedure",
+  "id_photo",
+  "patient_info",
+  "fracture",
+  "postop",
+  "followup"
+ ],
+ "fracture_cats": [
+  "fracture_xray",
+  "fracture_ct",
+  "ct_3d"
  ]
 };
