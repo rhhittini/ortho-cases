@@ -150,7 +150,8 @@
     return best || (named[0] ? { id: named[0].id, name: named[0].name } : null);
   }
 
-  async function refresh() {
+  async function refresh(tries = 0) {
+    const w = WRITES;
     if (!D.root) D.root = await findRoot();
     if (!D.root) { D.folders = []; D.files = {}; saveData(); return; }
     let top;
@@ -200,6 +201,7 @@
         infos[fid] = { id: inf.id, mtime: inf.modifiedTime, data: data && typeof data === 'object' ? data : {} };
       } catch { infos[fid] = { id: inf.id, mtime: '', data: {} }; }
     });
+    if (w !== WRITES && tries < 3) return refresh(tries + 1); // something was renamed or saved meanwhile
     Object.assign(D, { folders, files, infos, at: Date.now() });
     saveData();
   }
@@ -212,7 +214,7 @@
     const before = signature();
     refreshing = refresh().then(() => {
       if (signature() !== before && typeof window.loadCases === 'function') window.loadCases();
-      startOcr();
+      afterRefresh();
     }).catch((e) => console.warn('refresh failed', e)).finally(() => { refreshing = null; });
     return refreshing;
   }
@@ -221,7 +223,7 @@
   function loaded() {
     if (!first) {
       first = (D.at && D.root) ? Promise.resolve().then(() => { backgroundRefresh(); })
-        : refresh().then(() => { startOcr(); });
+        : refresh().then(() => { afterRefresh(); });
       first.catch(() => { first = null; }); // try again next time
     }
     return first;
@@ -330,8 +332,10 @@
       media.push({ ...base, category: cat, view, seq: auto.seq, stage: CAT[cat].stage, overridden: !!Object.keys(ov).length,
         auto_category: auto.category, auto_view: auto.view });
     }
+    ids.sort((a, b) => (b.mtime - a.mtime) || lt(a.name.toLowerCase(), b.name.toLowerCase()));
     media.sort((a, b) => (STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage]) || (CAT_ORDER[a.category] - CAT_ORDER[b.category])
-      || ((VIEW_ORDER[a.view] ?? 99) - (VIEW_ORDER[b.view] ?? 99)) || (a.seq - b.seq) || lt(a.name.toLowerCase(), b.name.toLowerCase()));
+      || ((VIEW_ORDER[a.view] ?? 99) - (VIEW_ORDER[b.view] ?? 99))
+      || (Number(!ID_PREFIX.test(a.name)) - Number(!ID_PREFIX.test(b.name))) || (a.seq - b.seq) || lt(a.name.toLowerCase(), b.name.toLowerCase()));
     const groups = new Map();
     for (const f of media) {
       const k = `${f.category}|${f.view}|${f.kind === 'video'}`;
@@ -393,17 +397,53 @@
   function idImage(fid) {
     const ids = (D.files[fid] || []).filter((f) => fileKind(f.name) === 'id');
     ids.sort((a, b) => (Number(!EXT.image.has(splitExt(a.name)[1].toLowerCase())) - Number(!EXT.image.has(splitExt(b.name)[1].toLowerCase())))
-      || lt(a.name.toLowerCase(), b.name.toLowerCase()));
-    return ids[0] || null;
+      || (Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime)) || lt(a.name.toLowerCase(), b.name.toLowerCase()));
+    return ids[0] || null; // the newest ID photo counts
   }
   function ocrFor(fo) { // name read from the ID photo: by the laptop app, else by this phone
     const idf = idImage(fo.id);
     if (!idf) return { idf: null, ocr: null };
     const lap = D.names.cases?.[fo.name];
-    if (lap && (!lap.id_file || lap.id_file === idf.name)) return { idf, ocr: lap };
     const ph = OCRR[idf.id];
-    if (ph && ph.mtime === idf.modifiedTime) return { idf, ocr: ph.res };
+    // the size tells whether the laptop read this very photo or an older one
+    if (lap && (lap.id_size ? lap.id_size === +idf.size : (!lap.id_file || lap.id_file === idf.name))) return { idf, ocr: lap };
+    if (ph && ph.mtime === idf.modifiedTime && ph.v === OCR_V) return { idf, ocr: ph.res };
     return { idf, ocr: null };
+  }
+
+  // which operation on the ID photo is this case (same rules as choose_op_date in server.py)
+  const OP_STOP = new Set(VOC.op_stop);
+  const opTokens = (t) => new Set((String(t || '').toLowerCase().match(/[a-z]+/g) || []).filter((w) => w.length >= 2 && !OP_STOP.has(w)));
+  const skeleton = (t) => t[0] + t.slice(1).replace(/[aeiouy]/g, '');
+  function sameWord(a, b) {
+    if (a === b) return true;
+    const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+    if (short.length >= 3 && long.startsWith(short)) return true;
+    if (a.length >= 4 && b.length >= 4 && a.slice(0, 5) === b.slice(0, 5)) return true;
+    const sa = skeleton(a), sb = skeleton(b);
+    return sa.length >= 3 && sb.length >= 3 && sa.slice(0, 3) === sb.slice(0, 3);
+  }
+  function opScore(text, context) {
+    const low = String(text || '').toLowerCase();
+    if (VOC.non_ortho.some((k) => low.includes(k))) return -5;
+    const want = opTokens(context);
+    for (const t of [...want]) if (Object.hasOwn(VOC.op_synonyms, t)) VOC.op_synonyms[t].split(' ').forEach((w) => want.add(w));
+    const have = [...opTokens(text)];
+    return [...want].filter((w) => have.some((h) => sameWord(w, h))).length;
+  }
+  function chooseOpDate(entries, context, folderDate) { // -> [date, []] when sure, else ['', choices]
+    if (!entries.length) return ['', []];
+    const top = Math.max(...entries.map((e) => e.votes));
+    const sure = entries.filter((e) => e.votes >= Math.max(2, top / 2) || e.votes === top).sort((a, b) => lt(a.date, b.date));
+    if (sure.length === 1) return [sure[0].date, []];
+    const scored = sure.map((e) => [opScore(e.text, context), e]).sort((a, b) => b[0] - a[0]);
+    if (scored[0][0] > scored[1][0]) return [scored[0][1].date, []];
+    const tied = scored.filter((x) => x[0] === scored[0][0]).map((x) => x[1]);
+    if (folderDate) {
+      const near = tied.filter((e) => Math.abs(Date.parse(e.date) - Date.parse(folderDate)) <= 7 * 864e5);
+      if (near.length === 1) return [near[0].date, []];
+    }
+    return ['', tied.map((e) => ({ date: e.date, text: e.text }))];
   }
 
   function buildCase(fo, detail = false) {
@@ -422,7 +462,13 @@
     put('name_en', [saved.name_en, 'saved']);
     put('patient_id', [parsed.patient_id, 'folder'], [saved.patient_id, 'saved'], [ocrOk ? ocr.patient_id : '', 'ocr']);
     put('dob', [saved.dob, 'saved'], [ocrOk ? ocr.dob : '', 'ocr']);
-    put('op_date', [saved.op_date_confirmed ? saved.op_date : '', 'saved'], [parsed.date, 'folder'], [saved.op_date, 'saved'], [ocrOk ? ocr.op_date : '', 'ocr']);
+    let ocrDate = '', opChoices = [];
+    if (ocrOk) {
+      if (ocr.op_entries) [ocrDate, opChoices] = chooseOpDate(ocr.op_entries, [saved.diagnosis, saved.procedure, parsed.diagnosis, parsed.procedure].join(' '), parsed.date);
+      else ocrDate = ocr.op_date || '';
+    }
+    const confirmed = !!saved.op_date_confirmed;
+    put('op_date', [confirmed ? saved.op_date : '', 'saved'], [ocrDate, 'ocr'], [parsed.date ? '' : saved.op_date, 'saved'], [parsed.date, 'folder']);
     put('procedure', [saved.procedure, 'saved'], [parsed.procedure, 'folder']);
     let region = guessRegion(vals.procedure);
     if (region === 'Other') region = guessRegion(`${parsed.procedure} ${saved.diagnosis || ''}`);
@@ -449,14 +495,14 @@
       saved: Object.keys(saved).length > 0, verified: !!saved.verified,
       ocr_state: ocrState,
       sources: src,
-      op_date_photo: ocrOk && ocr.op_date && ocr.op_date !== vals.op_date ? ocr.op_date : '',
+      op_date_photo: ocrDate && ocrDate !== vals.op_date ? ocrDate : '', op_date_choices: confirmed ? [] : opChoices,
       missing: ['diagnosis', 'procedure'].filter((k) => !vals[k] && !na.includes(k)),
       gaps: gaps.filter((k) => !na.includes(k)), gaps_na: gaps.filter((k) => na.includes(k)), info_gaps: infoGaps,
       unsorted: media.filter((f) => f.category === 'unsorted' && (f.kind === 'image' || f.kind === 'raw')).length,
     };
     if (detail) {
       Object.assign(out, {
-        rename_plan: [], rename_skipped: [], original_names: {}, // renaming files is a laptop-only job
+        rename_plan: [], rename_skipped: [], original_names: {}, // names are updated by themselves (standardize)
         files: media, id_images: ids, notes_files: notes, ocr: ocr || null,
         compare: saved.compare && typeof saved.compare === 'object' ? saved.compare : {},
         folder_parsed: parsed, path: `Google Drive › ${D.root?.name || ''} › ${fo.name}`,
@@ -487,12 +533,152 @@
       meta = await g('/upload/drive/v3/files', { method: 'POST', query: { uploadType: 'multipart', fields: FILE_FIELDS },
         headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body });
     }
+    WRITES++;
     const list = (D.files[fo.id] || []).filter((f) => f.id !== meta.id);
     list.push(meta);
     D.files[fo.id] = list;
     D.infos[fo.id] = { id: meta.id, mtime: meta.modifiedTime, data };
     saveData();
   }
+  let chain = Promise.resolve();
+  const oneByOne = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
+  const fresh = (fo) => D.folders.find((f) => f.id === fo.id) || fo;
+  let WRITES = 0; // a refresh that overlapped a rename is done again
+
+  // ---- standard names, same rules as rename_plan / standardize in server.py
+  const namePart = (t) => String(t || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+-\s+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .-]+|[ .-]+$/g, '').slice(0, 80);
+  const standardStem = (label) => label.replaceAll(' · ', ' - ').replace(/ #(\d+)$/, ' $1').replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, ' ').trim();
+  const validPid = (p) => (/^\d{6,}$/.test(p || '') ? p : '');
+  function standardFolder(c) {
+    return [(c.op_date || '').replaceAll('-', '.'), namePart(c.diagnosis), namePart(c.procedure), validPid(c.patient_id)].filter(Boolean).join(' - ');
+  }
+  function renamePlan(fo) {
+    const saved = D.infos[fo.id]?.data || {};
+    const { media, ids, notes } = scanFiles(fo.id, saved.images && typeof saved.images === 'object' ? saved.images : {});
+    const pid = validPid(buildCase(fo).patient_id);
+    const idNo = (n) => +(/\bid\s*(\d*)$/i.exec(splitExt(n)[0])?.[1] || 0);
+    const number = (l, label) => l.map((f, i) => ({ ...f, label: l.length > 1 ? `${label} #${i + 1}` : label }));
+    const movable = [...media.filter((f) => f.kind !== 'other' && f.category !== 'unsorted'),
+      ...number([...ids].sort((a, b) => (idNo(a.name) - idNo(b.name)) || lt(a.name.toLowerCase(), b.name.toLowerCase())), 'ID'),
+      ...number(notes, 'Notes')];
+    const mine = new Set(movable.map((f) => f.name.toLowerCase()));
+    const taken = new Set((D.files[fo.id] || []).map((f) => f.name.toLowerCase()).filter((n) => !mine.has(n)));
+    const plan = [];
+    for (const f of movable) {
+      const to = (pid ? `${pid} - ` : '') + standardStem(f.label) + splitExt(f.name)[1];
+      if (taken.has(to.toLowerCase())) continue;
+      taken.add(to.toLowerCase());
+      if (to !== f.name) plan.push({ from: f.name, to, kind: f.kind, category: f.category, view: f.view });
+    }
+    return plan;
+  }
+  function remapInfo(data, changes) { // labels, before/after and first names follow the files
+    const map = Object.fromEntries(changes.map((c) => [c.from, c.to]));
+    const at = (n) => (Object.hasOwn(map, n) ? map[n] : n);
+    const over = Object.fromEntries(Object.entries(data.images || {}).map(([k, v]) => [at(k), v]));
+    for (const c of changes) {
+      if (!c.category) { delete over[c.to]; continue; }
+      const auto = classify(c.to, c.kind);
+      if (auto.category === c.category && auto.view === c.view) delete over[c.to];
+      else over[c.to] = { category: c.category, view: c.view };
+    }
+    if (Object.keys(over).length) data.images = over; else delete data.images;
+    for (const k of ['before', 'after']) if (data.compare?.[k]) data.compare[k] = at(data.compare[k]);
+    const first = data.original_names && typeof data.original_names === 'object' ? data.original_names : {};
+    const now = {};
+    for (const [cur, orig] of Object.entries(first)) if (at(cur) !== orig) now[at(cur)] = orig;
+    for (const c of changes) if (!Object.hasOwn(first, c.from)) now[c.to] = c.from;
+    if (Object.keys(now).length) data.original_names = now; else delete data.original_names;
+  }
+  const rename = (id, name) => g(`/drive/v3/files/${id}`, {
+    method: 'PATCH', query: { fields: FILE_FIELDS }, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ name }) });
+  async function renameFiles(fo, plan) {
+    const done = [];
+    let failed = null;
+    const todo = [...plan];
+    const fileNow = Object.fromEntries((D.files[fo.id] || []).map((f) => [f.name, f]));
+    const parked = []; // [file, step]: two files trading names go through a temporary one
+    try {
+      while (todo.length) {
+        const i = todo.findIndex((p) => !todo.some((q) => q !== p && q.from.toLowerCase() === p.to.toLowerCase()));
+        const [p] = todo.splice(Math.max(i, 0), 1);
+        const f = fileNow[p.from];
+        if (!f) continue;
+        if (i < 0) {
+          const [stem, ext] = splitExt(p.to);
+          const tmp = { ...p, to: `${stem} (renaming)${ext}` };
+          const m = await rename(f.id, tmp.to);
+          WRITES++; parked.push([f, p]); done.push([f, m, tmp]);
+          continue;
+        }
+        const m = await rename(f.id, p.to);
+        WRITES++; done.push([f, m, p]);
+      }
+      for (const [f, p] of parked) {
+        const m = await rename(f.id, p.to);
+        WRITES++;
+        done.splice(done.findIndex((x) => x[0] === f), 1, [f, m, p]);
+      }
+    } catch (e) { failed = e; }
+    if (done.length) {
+      for (const [f, m, p] of done) Object.assign(f, m, { name: p.to });
+      FI = null;
+      const { file, data } = await readInfoFresh(fo);
+      remapInfo(data, done.map((x) => x[2]));
+      await writeInfo(fo, file, data);
+    }
+    if (failed) throw failed;
+  }
+  const RENAMED = {}; // old folder name -> new one, so an open page can follow
+  async function standardize(fo) {
+    if (D.infos[fo.id]?.data?.keep_names) return; // the original names were put back on purpose
+    const plan = renamePlan(fo);
+    if (plan.length) await renameFiles(fo, plan);
+    const to = standardFolder(buildCase(fo)), old = fo.name;
+    if (!to || to === old || D.folders.some((f) => f.id !== fo.id && f.name.toLowerCase() === to.toLowerCase())) return;
+    await rename(fo.id, to);
+    WRITES++;
+    const lap = D.names.cases?.[old];
+    fo.name = to;
+    if (lap) { D.names.cases[to] = lap; delete D.names.cases[old]; }
+    delete RENAMED[to];
+    RENAMED[old] = to;
+    FI = null;
+    const { file, data } = await readInfoFresh(fo);
+    data.original_folder = data.original_folder || old;
+    await writeInfo(fo, file, data);
+  }
+  async function labelAsId(fo, name) {
+    const pid = validPid(buildCase(fo).patient_id), ext = splitExt(name)[1];
+    const taken = new Set(D.files[fo.id].map((f) => splitExt(f.name)[0].toLowerCase()));
+    const base = pid ? `${pid} - ID` : 'ID';
+    let stem = base;
+    for (let n = 2; taken.has(stem.toLowerCase()); n++) stem = `${base} ${n}`;
+    await renameFiles(fo, [{ from: name, to: stem + ext, kind: 'id' }]);
+  }
+  // bring one case fully up to date: read its ID photo if needed, then the names
+  async function updateCase(fo) {
+    let note = '';
+    const { idf, ocr } = ocrFor(fo);
+    if (idf && !ocr) { try { await readIdPhoto(fo); } catch (e) { note = `The ID photo could not be read (${e.message}).`; } }
+    try { await standardize(fo); } catch (e) { note = `The names could not be updated (${e.message}).`; }
+    return note;
+  }
+  async function updateAll() { // in the background, after every refresh; waits while something is being edited
+    let any = false;
+    for (const { id } of [...D.folders]) {
+      if (window.MocUI?.isBusy()) break;
+      await oneByOne(async () => {
+        const fo = D.folders.find((f) => f.id === id);
+        if (!fo) return;
+        const w = WRITES;
+        try { await standardize(fo); } catch (e) { console.warn('names', e); }
+        any = any || w !== WRITES;
+      });
+    }
+    if (any) { await window.loadCases?.(); window.MocUI?.followRenamed(RENAMED); }
+  }
+
   async function save(fo, body) {
     const { file, data } = await readInfoFresh(fo);
     const parsed = parseFolderName(fo.name);
@@ -538,7 +724,15 @@
       if (!data.not_available.length) delete data.not_available;
     }
     await writeInfo(fo, file, data);
-    return buildCase(fo, true);
+    let note = '';
+    if (body.fields || body.images) {
+      try {
+        for (const [name, ov] of Object.entries(body.images || {})) if (ov?.category === 'id') await labelAsId(fo, name);
+      } catch (e) { note = `The names could not be updated (${e.message}).`; }
+      note = (await updateCase(fo)) || note;
+      if (note) note = 'Saved. ' + note;
+    }
+    return { ...buildCase(fo, true), ...(note ? { note } : {}) };
   }
 
   // ================================================================ reading the ID photo on the phone (Google's own OCR)
@@ -548,6 +742,22 @@
     const i = raw.search(/[،,]/);
     if (i > 0 && raw.slice(0, i).trim() && raw.slice(i + 1).trim()) return `${raw.slice(i + 1).trim()} ${raw.slice(0, i).trim()}`;
     return raw;
+  }
+  const OCR_V = 2; // 2: also reads the operations listed on the photo
+  function readOperations(lines, dob) {
+    const DATE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*(\d{1,2})\s*[,.]?\s*(\d{4})\b/i;
+    const ops = {};
+    lines.forEach((l, i) => {
+      if (/\(\s*\d{1,3}\s*(?:yr|yrs|y|years?)\b/i.test(l) || /(?:^|\D)\d{10}(?!\d)/.test(l)) return;
+      const m = DATE.exec(l);
+      if (!m) return;
+      const iso = isoDate(m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], m[2]);
+      if (!iso || iso === dob || +m[3] < 2000 || +m[3] > new Date().getFullYear() + 1) return;
+      let rest = l.slice(m.index + m[0].length).replace(/^[ .,;:]+|[ .,;:]+$/g, '');
+      if (!rest && lines[i + 1] && !DATE.test(lines[i + 1])) rest = lines[i + 1]; // the text may come on its own line
+      ops[iso] = { date: iso, votes: (ops[iso]?.votes || 0) + 1, text: rest.length > (ops[iso]?.text.length || 0) ? rest.slice(0, 120) : (ops[iso]?.text || '') };
+    });
+    return Object.values(ops).map((o) => ({ ...o, votes: 1 })); // one reading only: every line counts the same
   }
   function parseIdText(text, folderId) {
     const lines = AR_DIGITS(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -578,7 +788,7 @@
       status: (raw || best || Object.keys(dobs).length) ? 'ok' : 'empty', read_at: nowIso(), by: 'phone',
       name_ar_raw: raw, name_ar: raw ? formatCprsName(raw) : '', patient_id: best,
       id_matches_folder: best && folderId ? best === folderId : null,
-      dob: top(dobs), age_on_photo: top(ages) ? +top(ages) : null,
+      dob: top(dobs), op_entries: readOperations(lines, top(dobs)), age_on_photo: top(ages) ? +top(ages) : null,
     };
   }
   async function rotateFile(fo, name, deg) { // turns a photo in Drive for good (same file, new content)
@@ -632,7 +842,7 @@
     try { text = await g(`/drive/v3/files/${doc.id}/export`, { query: { mimeType: 'text/plain' }, as: 'text' }); }
     finally { g(`/drive/v3/files/${doc.id}`, { method: 'DELETE', as: 'raw' }).catch(() => {}); }
     const res = parseIdText(text, parseFolderName(fo.name).patient_id);
-    OCRR[idf.id] = { mtime: idf.modifiedTime, res };
+    OCRR[idf.id] = { mtime: idf.modifiedTime, v: OCR_V, res };
     LS.set('ocr', OCRR);
     return res;
   }
@@ -641,8 +851,6 @@
   async function startOcr() {
     if (OCRQ.state.running || CFG.noAutoOcr) return;
     const todo = D.folders.filter((fo) => {
-      const saved = D.infos[fo.id]?.data || {};
-      if (saved.name_ar && saved.dob) return false;
       const { idf, ocr } = ocrFor(fo);
       return idf && !ocr;
     });
@@ -656,6 +864,7 @@
     }
     Object.assign(OCRQ.state, { running: false, finished_at: nowIso() });
   }
+  const afterRefresh = () => startOcr().then(updateAll).catch((e) => console.warn('update failed', e));
 
   // ================================================================ images
   // Templates get a 1-pixel placeholder tagged "#moc=<fileId>~<size>"; the real picture is
@@ -821,7 +1030,8 @@
   // ================================================================ the API the screens talk to
   const caseOr404 = async (url) => {
     await loaded();
-    const key = new URL(url, location.href).searchParams.get('key') || '';
+    let key = new URL(url, location.href).searchParams.get('key') || '';
+    for (let i = 0; i < 10 && RENAMED[key] && !byKey()[key]; i++) key = RENAMED[key];
     let fo = byKey()[key];
     if (!fo) { await refresh(); fo = byKey()[key]; }
     if (!fo) { const e = new Error('Case folder not found in Google Drive. It may have been renamed or moved.'); e.status = 404; throw e; }
@@ -859,15 +1069,29 @@
     },
     async post(url, body = {}) {
       const path = url.split('?')[0];
-      if (path === '/api/case/save') return save(await caseOr404(url), body);
+      if (path === '/api/case/save') { const fo = await caseOr404(url); return oneByOne(() => save(fresh(fo), body)); }
+      if (path === '/api/case/refresh') { // the "Update case" button
+        const fo = await caseOr404(url);
+        return oneByOne(async () => {
+          await refresh();
+          const f = fresh(fo);
+          const note = await updateCase(f);
+          await loadNotes(f);
+          return { ...buildCase(f, true), ...(note ? { note } : {}) };
+        });
+      }
       if (path === '/api/case/ocr') {
         const fo = await caseOr404(url);
         const lapName = D.names.cases?.[fo.name];
         if (lapName) delete D.names.cases[fo.name]; // read again: use this phone's reading
-        await readIdPhoto(fo);
-        return buildCase(fo, true);
+        return oneByOne(async () => {
+          const f = fresh(fo);
+          await readIdPhoto(f);
+          const note = await updateCase(f);
+          return { ...buildCase(f, true), ...(note ? { note } : {}) };
+        });
       }
-      if (path === '/api/ocr/run') { await refresh(); startOcr(); return { started: true }; }
+      if (path === '/api/ocr/run') { await refresh(); afterRefresh(); return { started: true }; }
       if (path === '/api/case/rotate') {
         const fo = await caseOr404(url);
         const q = new URLSearchParams(url.split('?')[1] || '');

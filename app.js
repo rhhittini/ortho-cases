@@ -685,6 +685,7 @@ function paintCase() {
         <div class="case-actions">
           <button class="btn pc-only" id="open-folder">${icon('folder', 'sm')} Open folder</button>
           ${c.folder_url ? `<a class="btn" href="${esc(c.folder_url)}" target="_blank" rel="noopener">${icon('external', 'sm')} Open in Google Drive</a>` : ''}
+          <button class="btn" id="case-refresh" title="Look for new files, read the ID photo, and update the file and folder names">${icon('refresh', 'sm')} Update case</button>
           <button class="btn" id="edit-info">${icon('edit', 'sm')} Edit details</button>
           <a class="btn primary" href="${caseHash(c.key)}/compare">${icon('columns', 'sm')} Compare before / after</a>
         </div>
@@ -705,6 +706,20 @@ function paintCase() {
 
   $('#open-folder')?.addEventListener('click', () => api.post('/api/open?key=' + enc(c.key)).catch((e) => toast(e.message, true)));
   $('#edit-info').addEventListener('click', () => openEdit(c));
+  $('#case-refresh').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.innerHTML = '<span class="spin"></span> Updating…';
+    try {
+      const r = await api.post('/api/case/refresh?key=' + enc(c.key));
+      if (currentView === 'case' && S.current === c) { followCase(r, c.key); paintCase(); }
+      if (!r.note) toast('Case is up to date');
+      loadCases();
+    } catch (err) {
+      toast(err.message, true);
+      if (b.isConnected) { b.disabled = false; b.innerHTML = `${icon('refresh', 'sm')} Update case`; }
+    }
+  });
   bindPatient(c);
   paintGallery();
   paintTray();
@@ -860,7 +875,7 @@ function tileHtml(c, f, pick) {
   if (S.labelEdit) {
     const p = S.pendingLabels[f.name] || f;
     const cats = (S.meta?.stages || []).map((st) => `<optgroup label="${esc(st.label)}">${(S.meta.categories || []).filter((x) => x.stage === st.key)
-      .map((x) => `<option value="${x.key}" ${x.key === p.category ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</optgroup>`).join('');
+      .map((x) => `<option value="${x.key}" ${x.key === p.category ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</optgroup>`).join('') + (f.kind === 'image' ? `<option value="id" ${p.category === 'id' ? 'selected' : ''}>ID photo</option>` : '');
     const views = ['', ...(S.meta?.views || [])].map((v) => `<option value="${v}" ${v === (p.view || '') ? 'selected' : ''}>${v || 'No view'}</option>`).join('');
     caption = `<div class="tile-file" title="${esc(f.name)}">${esc(f.name)}</div>
       <div class="edit-row"><select data-k="category" aria-label="Category">${cats}</select><select data-k="view" aria-label="View">${views}</select></div>`;
@@ -891,10 +906,11 @@ async function saveLabels() {
     images[f.name] = { category: cat, view };
   });
   try {
-    S.current = await api.post('/api/case/save?key=' + enc(c.key), { images });
+    const r = await api.post('/api/case/save?key=' + enc(c.key), { images });
     S.labelEdit = false;
     S.pendingLabels = {};
-    toast('Labels saved');
+    followCase(r, c.key);
+    if (!r.note) toast('Labels saved');
     paintCase();
     loadCases();
   } catch (e) { toast(e.message, true); }
@@ -1713,10 +1729,22 @@ if (!BE) setInterval(() => fetch('/api/ping', { cache: 'no-store' }).catch(() =>
 
 // new cases / files / ID photos: the laptop app looks at the folder every few seconds and refreshes itself
 let lastSig = '';
+// while something is being edited, the automatic renaming waits
+const isBusy = () => !!($('#mb') || S.labelEdit || V.el || currentView === 'compare');
+// the open case was renamed in the background: stay on it under its new name
+function followRenamed(map) {
+  if (!map || currentView !== 'case' || !S.current || isBusy()) return;
+  let k = S.current.key;
+  for (let i = 0; i < 10 && map[k]; i++) k = map[k];
+  if (k === S.current.key || !S.cases.some((c) => c.key === k)) return;
+  history.replaceState(null, '', caseHash(k));
+  renderCase(k);
+}
+window.MocUI = { isBusy, followRenamed };
 async function checkChanges() {
   if (BE || document.hidden) return;
   try {
-    const r = await api.get('/api/changes');
+    const r = await api.get('/api/changes' + (isBusy() ? '?busy=1' : ''));
     if (r.code && S.code && r.code !== S.code && currentView !== 'compare' && !$('#mb') && !S.labelEdit && !V.el) { location.reload(); return; }
     S.code = S.code || r.code;
     const changed = lastSig && r.sig !== lastSig;
@@ -1724,6 +1752,7 @@ async function checkChanges() {
     if (r.ocr?.running && !S.ocr?.running) { S.ocr = r.ocr; pollOcr(); if (currentView === 'home') renderOcrBanner(); }
     if (!changed) return;
     await loadCases();
+    followRenamed(r.renamed);
     // an open case page picks up new files too, unless a dialog, label editing or the viewer is open
     if (currentView === 'case' && S.current && !$('#mb') && !S.labelEdit && !V.el) {
       const c = await api.get('/api/case?key=' + enc(S.current.key)).catch(() => null);
