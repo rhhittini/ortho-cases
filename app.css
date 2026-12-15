@@ -678,3 +678,6 @@ body.remote .pc-only { display: none !important; }
   .miss-row li .btn { min-height: 38px; }
   .tb-more .tb-missing { grid-column: 1 / -1; justify-content: center; min-height: 42px; }
 }
+
+/* edit details on a phone: all buttons stay inside the window */
+@media (max-width: 520px) { #edit-form .modal-f { flex-wrap: wrap; } #edit-form #m-ocr { flex: 1 0 100%; } }
