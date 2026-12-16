@@ -691,3 +691,11 @@ body.remote .pc-only { display: none !important; }
 
 /* edit details on a phone: all buttons stay inside the window */
 @media (max-width: 520px) { #edit-form .modal-f { flex-wrap: wrap; } #edit-form #m-ocr { flex: 1 0 100%; } }
+
+/* delete a case: last thing on the page */
+.case-end { margin-top: 48px; padding: 20px 0 8px; border-top: 1px solid var(--line); display: flex; justify-content: center; }
+.btn.danger-line { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.btn.danger-line:hover { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); }
+.del-field { margin: 14px 0 6px; }
+.masked { -webkit-text-security: disc; }

@@ -119,6 +119,7 @@ const ICONS = {
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  trash: '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/>',
   zin: '<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.2-4.2M11 8v6M8 11h6"/>',
   zout: '<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.2-4.2M8 11h6"/>',
   rotate: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
@@ -700,12 +701,14 @@ function paintCase() {
           <div id="gallery"></div>
         </section>
       </div>
+      <div class="case-end"><button class="btn danger-line" id="case-delete">${icon('trash', 'sm')} Delete this case</button></div>
     </div>
     <div class="tray" id="tray"></div>
   </div>`;
 
   $('#open-folder')?.addEventListener('click', () => api.post('/api/open?key=' + enc(c.key)).catch((e) => toast(e.message, true)));
   $('#edit-info').addEventListener('click', () => openEdit(c));
+  $('#case-delete').addEventListener('click', () => openDelete(c));
   $('#case-refresh').addEventListener('click', async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -1004,6 +1007,36 @@ function simpleModal({ title, sub = '', body, confirm, danger = false, onConfirm
     b.innerHTML = '<span class="spin"></span> Working…';
     try { await onConfirm(); closeModal(); } catch (err) { toast(err.message, true); b.disabled = false; b.innerHTML = confirm; }
   });
+}
+
+function openDelete(c) {
+  simpleModal({
+    title: 'Delete this case?',
+    sub: esc(c.folder),
+    body: `<p class="lead"><b>${esc(c.name_ar || c.procedure)}</b>${c.name_ar ? ` · ${esc(c.procedure)}` : ''}${c.op_date ? ` · ${esc(fmtDate(c.op_date))}` : ''}</p>
+      <p class="lead">The whole folder is deleted, with ${c.files.length === 1 ? 'its picture' : `all ${c.files.length} pictures and videos`}, the ID photo and the details, from the app, your laptop and Google Drive.</p>
+      <div class="note">${icon('shield', 'sm')}<span>${BE ? 'It stays in the Google Drive trash for 30 days, in case you need it back.' : 'It goes to the Recycle Bin, in case you need it back.'}</span></div>
+      <div class="field full del-field"><label for="del-pw">Type the password to delete</label>
+        <input id="del-pw" class="masked" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true"></div>`,
+    confirm: `${icon('trash', 'sm')} Delete case`,
+    danger: true,
+    onConfirm: async () => {
+      const pw = $('#del-pw').value.trim();
+      if (!pw) { $('#del-pw').focus(); throw new Error('Type the password first.'); }
+      try { await api.post('/api/case/delete?key=' + enc(c.key), { password: pw }); }
+      catch (err) { $('#del-pw').value = ''; $('#del-pw').focus(); throw err; }
+      S.cases = S.cases.filter((x) => x.key !== c.key);
+      S.current = null;
+      toast('Case deleted');
+      go('#/');
+      loadCases();
+    },
+  });
+  const pw = $('#del-pw'), ok = $('#m-ok');
+  ok.disabled = true;
+  pw.addEventListener('input', () => { ok.disabled = !pw.value.trim(); });
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !ok.disabled) ok.click(); });
+  setTimeout(() => pw.focus(), 50);
 }
 
 // ------------------------------------------------------------------ OPEN ON PHONE (same Wi-Fi + PIN)

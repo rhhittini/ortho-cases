@@ -182,7 +182,7 @@
     if (nf && nf.modifiedTime !== D.names._mtime) {
       try {
         const j = await g(`/drive/v3/files/${nf.id}`, { query: { alt: 'media' } });
-        D.names = { _mtime: nf.modifiedTime, cases: j.cases || {} };
+        D.names = { _mtime: nf.modifiedTime, cases: j.cases || {}, del: j.delete_key || '' };
       } catch { /* keep the old copy */ }
     }
     // case-info.json of every case (only the ones that changed)
@@ -540,6 +540,28 @@
     D.infos[fo.id] = { id: meta.id, mtime: meta.modifiedTime, data };
     saveData();
   }
+  // ---- delete a case: the folder goes to the Google Drive trash, and from there off the laptop too
+  async function deleteCase(fo, password) {
+    if (!D.names.del) { D.names._mtime = ''; await refresh(); }
+    if (!D.names.del) throw new Error('Deleting is not set up on this phone yet. Open the laptop app once, let Google Drive sync, then try again.');
+    const enc8 = new TextEncoder();
+    const k = await crypto.subtle.importKey('raw', enc8.encode(String(password || '').trim()), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc8.encode('ortho-cases-delete'), iterations: 100000 }, k, 256);
+    const hex = [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (hex !== D.names.del) throw new Error('Wrong password. The case was not deleted.');
+    const f = D.folders.find((x) => x.id === fo.id);
+    if (!f || f.id === D.root.id) throw new Error('Case folder not found in Google Drive.');
+    await g(`/drive/v3/files/${f.id}`, { method: 'PATCH', query: { fields: 'id,trashed' },
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ trashed: true }) });
+    WRITES++;
+    D.folders = D.folders.filter((x) => x.id !== f.id);
+    delete D.files[f.id]; delete D.infos[f.id];
+    if (D.names.cases) delete D.names.cases[f.name];
+    FI = null;
+    saveData();
+    return { deleted: f.name };
+  }
+
   let chain = Promise.resolve();
   const oneByOne = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
   const fresh = (fo) => D.folders.find((f) => f.id === fo.id) || fo;
@@ -1075,6 +1097,7 @@
     async post(url, body = {}) {
       const path = url.split('?')[0];
       if (path === '/api/case/save') { const fo = await caseOr404(url); return oneByOne(() => save(fresh(fo), body)); }
+      if (path === '/api/case/delete') { const fo = await caseOr404(url); return oneByOne(() => deleteCase(fo, body.password)); }
       if (path === '/api/case/refresh') { // the "Update case" button
         const fo = await caseOr404(url);
         return oneByOne(async () => {
