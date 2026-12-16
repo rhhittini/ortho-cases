@@ -484,7 +484,9 @@
     // what the case lacks: same rules as find_gaps in server.py
     const cats = new Set(media.filter((f) => f.kind === 'image' || f.kind === 'raw').map((f) => f.category));
     const infoGaps = ['pending', 'unread'].includes(ocrState) ? [] : ['name_ar', 'patient_id', 'dob', 'op_date'].filter((k) => !vals[k]);
-    const have = { diagnosis: vals.diagnosis, procedure: vals.procedure, id_photo: idf, patient_info: !infoGaps.length,
+    const have = { diagnosis: vals.diagnosis, procedure: vals.procedure, id_photo: idf,
+      id_op_date: !idf || ['pending', 'unread'].includes(ocrState) || !ocr?.op_entries || ocr.op_entries.some((e) => opScore(e.text, '') >= 0),
+      patient_info: !infoGaps.length,
       fracture: VOC.fracture_cats.some((k) => cats.has(k)), postop: cats.has('postop'), followup: cats.has('followup') };
     const gaps = VOC.essentials.filter((k) => !have[k]);
     const na = Array.isArray(saved.not_available) ? saved.not_available : [];

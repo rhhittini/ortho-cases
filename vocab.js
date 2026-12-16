@@ -212,6 +212,7 @@ window.MOC_VOCAB = {
   "diagnosis",
   "procedure",
   "id_photo",
+  "id_op_date",
   "patient_info",
   "fracture",
   "postop",

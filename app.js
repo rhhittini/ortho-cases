@@ -556,7 +556,7 @@ function listView(list) {
 
 // ------------------------------------------------------------------ CASE PAGE
 // ------------------------------------------------------------------ MISSING: cases that lack an essential
-const GAPS = [['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['id_photo', 'ID photo'], ['patient_info', 'Patient info'],
+const GAPS = [['diagnosis', 'Diagnosis'], ['procedure', 'Procedure'], ['id_photo', 'ID photo'], ['id_op_date', 'Operation date on ID photo'], ['patient_info', 'Patient info'],
   ['fracture', 'Fracture images'], ['postop', 'Post-op images'], ['followup', 'Follow-up images']];
 const GAP_LABEL = Object.fromEntries(GAPS);
 const INFO_LABEL = { name_ar: 'name', patient_id: 'ID number', dob: 'date of birth', op_date: 'operation date' };
@@ -565,7 +565,7 @@ async function renderMissing() {
   document.title = 'Missing — My Ortho Cases';
   $('#app').innerHTML = `<div class="case-page">${topbar()}<div class="wrap missing-page">
     <h1>Missing</h1>
-    <p class="lead">Every case needs a diagnosis, a procedure, an ID photo with the patient's info, and fracture, post-op and follow-up images.
+    <p class="lead">Every case needs a diagnosis, a procedure, an ID photo that shows the patient's info and the operation date, and fracture, post-op and follow-up images.
       Press <b>Not available</b> to stop asking for something.</p>
     <div id="miss"><div class="empty"><span class="spin" style="margin:0 auto;color:var(--brand)"></span></div></div></div></div>`;
   if (!S.loaded) await loadCases(); else paintMissing();
@@ -746,6 +746,9 @@ function patientHtml(c) {
     banner = `<div class="verify ok">${icon('shield', 'sm')}<span>Details confirmed</span></div>`;
   } else if (c.ocr_state === 'pending') {
     banner = `<div class="verify"><span class="spin"></span><span>Reading the ID photo…</span></div>`;
+  }
+  if (c.gaps?.includes('id_op_date')) {
+    banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>The ID photo doesn't show the operation date. Add a new ID photo with the surgery list when you can.</span></div>`;
   }
   if (c.op_date_photo) {
     banner += `<div class="verify" style="margin-top:8px">${icon('alert', 'sm')}<span>ID photo shows operation date <b>${esc(fmtDate(c.op_date_photo))}</b>${c.op_date ? ` but the ${c.sources?.op_date === 'folder' ? 'folder says' : 'saved date is'} <b>${esc(fmtDate(c.op_date))}</b>` : ''}.</span></div>`;
