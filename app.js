@@ -1134,52 +1134,117 @@ function usedValues(field, many) {
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
-function pickRow(name, value, list, placeholder, required, added) {
-  const cur = list.find((x) => x.toLowerCase() === String(value || '').toLowerCase());
-  const sel = cur || value || '';
-  return `<div class="pick-row"><select aria-label="${name}">
-      <option value="" ${sel ? '' : 'selected'}>${required ? 'Choose from your list…' : '— None —'}</option>
-      ${(value && !cur ? [value, ...list] : list).map((x) => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('')}
-      <option value="__custom">+ New ${name} (type it)…</option>
-    </select>
-    ${added ? `<button type="button" class="pick-del" title="Remove this ${name}" aria-label="Remove this ${name}">${icon('x', 'sm')}</button>` : ''}
-    <input type="text" value="${esc(sel)}" placeholder="${esc(placeholder)}" aria-label="New ${name}" style="display:none"></div>`;
+const PICK = {}; // the values each field of the open form offers
+const same = (x, y) => x.toLowerCase() === y.toLowerCase();
+function pickRow(name, value, placeholder, added) {
+  return `<div class="pick-row"><div class="combo">
+      <input type="text" dir="auto" value="${esc(value || '')}" placeholder="${esc(placeholder)}" role="combobox" aria-label="${name}" aria-expanded="false" aria-autocomplete="list" autocomplete="off" autocapitalize="sentences" spellcheck="false">
+      <button type="button" class="combo-open" tabindex="-1" title="Show the list" aria-label="Show all ${name} options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+      <ul class="combo-list" role="listbox" hidden></ul></div>
+    <button type="button" class="pick-new" title="Add this as a new ${name}" hidden>+ Add new</button>
+    ${added ? `<button type="button" class="pick-del" title="Remove this ${name}" aria-label="Remove this ${name}">${icon('x', 'sm')}</button>` : ''}</div>`;
 }
 function pickField(name, label, value, placeholder, hint = '', { required = true, extra = [], many = false } = {}) {
-  const list = usedValues(name, many);
-  for (const x of extra) if (!list.some((y) => y.toLowerCase() === x.toLowerCase())) list.push(x);
+  const list = PICK[name] = usedValues(name, many);
+  for (const x of extra) if (!list.some((y) => same(x, y))) list.push(x);
   const vals = many ? splitMany(value) : [value || ''];
   if (!vals.length) vals.push('');
+  for (const v of vals) if (v && !list.some((y) => same(v, y))) list.unshift(v);
   return `<div class="field full pick-field" data-pick="${name}"><label>${label} ${required ? '<span class="req">required</span>' : '<span class="opt">optional</span>'}</label>
-    ${vals.map((v, i) => pickRow(name, v, list, placeholder, required, i > 0)).join('')}
+    ${vals.map((v, i) => pickRow(name, v, placeholder, i > 0)).join('')}
     ${many ? `<button type="button" class="pick-add" title="Add another ${name}" aria-label="Add another ${name}">+</button>` : ''}
     ${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
 }
+const pickInputs = (form, name) => $$(`[data-pick="${name}"] .pick-row input`, form);
 function pickValue(form, name) { // what is chosen, each one once
   const seen = new Set();
-  return $$(`[data-pick="${name}"] .pick-row input`, form).map((i) => i.value.trim())
+  return pickInputs(form, name).map((i) => i.value.trim())
     .filter((v) => v && !seen.has(v.toLowerCase()) && seen.add(v.toLowerCase())).join(' + ');
 }
+// what fits the typed text: names starting with it, then a word starting with it, then anywhere inside
+function pickMatches(list, text) {
+  const q = text.trim().toLowerCase();
+  if (!q) return [...list];
+  const rank = (x) => { const l = x.toLowerCase(); return l.startsWith(q) ? 0 : l.split(/[\s/(-]+/).some((w) => w.startsWith(q)) ? 1 : l.includes(q) ? 2 : 3; };
+  return list.map((x) => [rank(x), x]).filter((r) => r[0] < 3).sort((x, y) => x[0] - y[0]).map((r) => r[1]);
+}
+function wirePickRow(row, name) {
+  const input = $('input', row), ul = $('.combo-list', row), add = $('.pick-new', row), combo = $('.combo', row);
+  let shown = [], at = -1;
+  const known = () => PICK[name].find((x) => same(x, input.value.trim()));
+  const paintNew = () => { add.hidden = !input.value.trim() || !!known(); };
+  const mark = (i) => {
+    at = i;
+    $$('li[data-i]', ul).forEach((li, k) => li.classList.toggle('on', k === i));
+    $('li.on', ul)?.scrollIntoView({ block: 'nearest' });
+  };
+  const close = () => { ul.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  const open = (all) => {
+    const q = all ? '' : input.value.trim();
+    shown = pickMatches(PICK[name], q);
+    const hit = (x) => {
+      const i = q ? x.toLowerCase().indexOf(q.toLowerCase()) : -1;
+      return i < 0 ? esc(x) : `${esc(x.slice(0, i))}<b>${esc(x.slice(i, i + q.length))}</b>${esc(x.slice(i + q.length))}`;
+    };
+    ul.innerHTML = shown.map((x, i) => `<li role="option" data-i="${i}" dir="auto">${hit(x)}</li>`).join('')
+      || `<li class="none">${q ? `Not in your list yet. Press <b>+ Add new</b> to keep it.` : 'Your list is empty. Type to add the first one.'}</li>`;
+    const wasClosed = ul.hidden;
+    ul.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    ul.scrollTop = 0;
+    if (wasClosed) combo.scrollIntoView({ block: 'nearest' });
+    mark(all ? shown.findIndex((x) => same(x, input.value.trim())) : shown.length ? 0 : -1);
+  };
+  const choose = (v) => { input.value = v; paintNew(); close(); };
+  input.addEventListener('input', () => { paintNew(); open(false); });
+  input.addEventListener('click', () => { if (ul.hidden) { open(true); input.select(); } });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (ul.hidden) open(true);
+      else if (shown.length) mark((at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length);
+    } else if (e.key === 'Enter') { // picks; never saves the whole form
+      e.preventDefault();
+      if (!ul.hidden && at >= 0) choose(shown[at]);
+      else if (!add.hidden) add.click();
+      else close();
+    } else if (e.key === 'Escape' && !ul.hidden) { e.stopPropagation(); close(); }
+  });
+  $('.combo-open', row).addEventListener('click', () => { if (ul.hidden) open(true); else close(); });
+  ul.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+  ul.addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (li) choose(shown[+li.dataset.i]); });
+  add.addEventListener('click', () => {
+    const v = input.value.trim().replace(/\s+/g, ' ');
+    if (v && !known()) PICK[name].push(v);
+    choose(v);
+  });
+  // leaving the field: "pfn" becomes the "PFN" of the list
+  row.addEventListener('focusout', (e) => {
+    const k = known();
+    if (k) input.value = k;
+    if (e.relatedTarget && !row.contains(e.relatedTarget)) close();
+  });
+  row._close = close;
+}
 function wirePickFields(form) {
+  form.addEventListener('pointerdown', (e) => {
+    const here = e.target.closest('.pick-row');
+    $$('.pick-row', form).forEach((r) => { if (r !== here) r._close?.(); });
+  });
   $$('.pick-field', form).forEach((box) => {
     const name = box.dataset.pick;
     const wire = (row) => {
-      const sel = $('select', row), input = $('input', row);
-      sel.addEventListener('change', () => {
-        const custom = sel.value === '__custom';
-        input.style.display = custom ? '' : 'none';
-        input.value = custom ? '' : sel.value;
-        if (custom) input.focus();
-      });
+      wirePickRow(row, name);
       $('.pick-del', row)?.addEventListener('click', () => row.remove());
     };
     $$('.pick-row', box).forEach(wire);
     const add = $('.pick-add', box);
     add?.addEventListener('click', () => {
-      add.insertAdjacentHTML('beforebegin', pickRow(name, '', usedValues(name, true), `Another ${name}`, true, true));
+      add.insertAdjacentHTML('beforebegin', pickRow(name, '', `Another ${name}`, true));
       const row = add.previousElementSibling;
       wire(row);
-      $('select', row).focus();
+      $('input', row).focus();
     });
   });
 }
@@ -1266,10 +1331,16 @@ function openEdit(c) {
     for (const k of ['diagnosis', 'procedure']) {
       if (!pickValue(form, k) && !c.gaps_na?.includes(k)) {
         toast(`Please choose or type the ${k}.`, true);
-        const row = $(`[data-pick="${k}"] .pick-row`, form);
-        $($('select', row).value === '__custom' ? 'input' : 'select', row).focus();
+        pickInputs(form, k)[0].focus();
         return;
       }
+    }
+    for (const k of ['diagnosis', 'procedure', 'supplier']) { // half-typed text is not saved by accident
+      const odd = pickInputs(form, k).find((i) => i.value.trim() && !PICK[k].some((x) => same(x, i.value.trim())));
+      if (!odd) continue;
+      toast(`“${odd.value.trim()}” is not in your ${k} list. Press “+ Add new” beside it, or choose from the list.`, true);
+      odd.focus();
+      return;
     }
     for (const k of ['diagnosis', 'procedure', 'supplier']) fields[k] = pickValue(form, k);
     ['name_ar', 'dob', 'sex', 'side', 'region', 'notes', 'op_date', 'patient_id']

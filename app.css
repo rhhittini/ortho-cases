@@ -621,8 +621,18 @@ body.remote .pc-only { display: none !important; }
 /* diagnosis / procedure required + pickers */
 .field label .req { font-weight: 500; font-size: 11px; color: var(--warn); }
 .pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pick-row select { flex: 1; min-width: 0; }
-.pick-row input { flex: 1 0 100%; }
+.combo { position: relative; flex: 1; min-width: 0; }
+.combo input { padding-right: 38px; }
+.combo-open { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 36px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.combo-list { position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); width: max-content; min-width: 100%; max-width: min(420px, 76vw); max-height: 216px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-lg); }
+.combo-list[hidden], .pick-new[hidden] { display: none; }
+.combo-list li { padding: 9px 10px; border-radius: 7px; font-size: 14px; line-height: 1.3; cursor: pointer; }
+.combo-list li b { font-weight: 700; color: #1a73e8; }
+.combo-list li.on, .combo-list li[data-i]:hover { background: var(--brand-50); }
+.combo-list li.none { color: var(--text-3); cursor: default; }
+.pick-new { flex: none; height: 34px; padding: 0 12px; border: 0; border-radius: 17px; background: #1a73e8; color: #fff; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.pick-new:hover { background: #1558b0; }
 .pick-del { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--text-3); cursor: pointer; }
 .pick-del:hover { background: var(--surface-2); color: var(--text); }
 .pick-add { position: relative; align-self: flex-start; width: 26px; height: 26px; display: grid; place-items: center; padding: 0 0 2px; border: 0; border-radius: 50%;
