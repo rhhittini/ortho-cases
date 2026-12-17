@@ -813,6 +813,7 @@ function bindPatient(c) {
       loadCases();
     } catch (e) { toast(e.message, true); }
   });
+  if ($('#id-chip')) onHold($('#id-chip'), (x, y) => holdMenu(x, y, 'Delete this image', () => openDeleteImage(c, c.id_images[0], 'ID photo')));
   $('#id-chip')?.addEventListener('click', () =>
     openViewer(c.key, c.id_images.map((f) => ({ ...f, label: 'ID photo', stage: 'other' })), 0, { noCompare: true }));
 }
@@ -856,6 +857,8 @@ function paintGallery() {
 
   $$('.tile', g).forEach((t) => {
     const name = t.dataset.name;
+    const f = c.files.find((x) => x.name === name);
+    if (!S.labelEdit) onHold($('.tile-media', t), (x, y) => holdMenu(x, y, f.kind === 'video' ? 'Delete this video' : 'Delete this image', () => openDeleteImage(c, f, f.label)));
     $('.tile-media', t).addEventListener('click', () => {
       const idx = c.files.findIndex((f) => f.name === name);
       openViewer(c.key, c.files, idx);
@@ -1012,27 +1015,21 @@ function simpleModal({ title, sub = '', body, confirm, danger = false, onConfirm
   });
 }
 
-function openDelete(c) {
+// deleting asks for the password; send(password) does it, done(result) updates the screen
+function askPassword({ title, sub, body, confirm, send, done }) {
   simpleModal({
-    title: 'Delete this case?',
-    sub: esc(c.folder),
-    body: `<p class="lead"><b>${esc(c.name_ar || c.procedure)}</b>${c.name_ar ? ` · ${esc(c.procedure)}` : ''}${c.op_date ? ` · ${esc(fmtDate(c.op_date))}` : ''}</p>
-      <p class="lead">The whole folder is deleted, with ${c.files.length === 1 ? 'its picture' : `all ${c.files.length} pictures and videos`}, the ID photo and the details, from the app, your laptop and Google Drive.</p>
+    title, sub,
+    body: `${body}
       <div class="note">${icon('shield', 'sm')}<span>${BE ? 'It stays in the Google Drive trash for 30 days, in case you need it back.' : 'It goes to the Recycle Bin, in case you need it back.'}</span></div>
       <div class="field full del-field"><label for="del-pw">Type the password to delete</label>
         <input id="del-pw" class="masked" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true"></div>`,
-    confirm: `${icon('trash', 'sm')} Delete case`,
+    confirm: `${icon('trash', 'sm')} ${confirm}`,
     danger: true,
     onConfirm: async () => {
-      const pw = $('#del-pw').value.trim();
-      if (!pw) { $('#del-pw').focus(); throw new Error('Type the password first.'); }
-      try { await api.post('/api/case/delete?key=' + enc(c.key), { password: pw }); }
-      catch (err) { $('#del-pw').value = ''; $('#del-pw').focus(); throw err; }
-      S.cases = S.cases.filter((x) => x.key !== c.key);
-      S.current = null;
-      toast('Case deleted');
-      go('#/');
-      loadCases();
+      let r;
+      try { r = await send($('#del-pw').value.trim()); }
+      catch (err) { const i = $('#del-pw'); if (i) { i.value = ''; i.focus(); } throw err; }
+      done(r);
     },
   });
   const pw = $('#del-pw'), ok = $('#m-ok');
@@ -1041,6 +1038,85 @@ function openDelete(c) {
   pw.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !ok.disabled) ok.click(); });
   setTimeout(() => pw.focus(), 50);
 }
+
+function openDelete(c) {
+  askPassword({
+    title: 'Delete this case?',
+    sub: esc(c.folder),
+    body: `<p class="lead"><b>${esc(c.name_ar || c.procedure)}</b>${c.name_ar ? ` · ${esc(c.procedure)}` : ''}${c.op_date ? ` · ${esc(fmtDate(c.op_date))}` : ''}</p>
+      <p class="lead">The whole folder is deleted, with ${c.files.length === 1 ? 'its picture' : `all ${c.files.length} pictures and videos`}, the ID photo and the details, from the app, your laptop and Google Drive.</p>`,
+    confirm: 'Delete case',
+    send: (password) => api.post('/api/case/delete?key=' + enc(c.key), { password }),
+    done: () => {
+      S.cases = S.cases.filter((x) => x.key !== c.key);
+      S.current = null;
+      toast('Case deleted');
+      go('#/');
+      loadCases();
+    },
+  });
+}
+
+function openDeleteImage(c, f, label) {
+  const what = f.kind === 'video' ? 'video' : 'image';
+  askPassword({
+    title: `Delete this ${what}?`,
+    sub: esc(f.name),
+    body: `<div class="del-img">${f.kind === 'video' ? '' : `<img src="${thumbUrl(c.key, f.name, f.mtime, 240)}" alt="">`}
+      <p class="lead"><b>${esc(label)}</b><br>It is deleted from the app, your laptop and Google Drive. The rest of the case stays.</p></div>`,
+    confirm: `Delete ${what}`,
+    send: (password) => api.post(`/api/case/delete-image?key=${enc(c.key)}&name=${enc(f.name)}`, { password }),
+    done: (r) => {
+      if (currentView === 'case' && S.current?.key === c.key) { const y = window.scrollY; followCase(r, c.key); paintCase(); window.scrollTo(0, y); }
+      if (!r.note) toast(what === 'video' ? 'Video deleted' : 'Image deleted');
+      loadCases();
+    },
+  });
+  wireImages($('#mb'));
+}
+
+// hold a picture (or right-click it): a small menu with "Delete this image"
+function onHold(el, show) {
+  let timer = null, from = null, held = false;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  el.addEventListener('pointerdown', (e) => {
+    held = false;
+    stop();
+    if (e.button || !e.isPrimary) return;
+    from = [e.clientX, e.clientY];
+    timer = setTimeout(() => { held = true; navigator.vibrate?.(15); show(...from); }, 500);
+  });
+  el.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) stop(); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, stop);
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); stop(); if (!held) { held = true; show(e.clientX, e.clientY); } });
+  el.addEventListener('click', (e) => { if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true); // letting go doesn't open it
+}
+function closeHoldMenu() { $('#hold-menu')?.remove(); }
+function holdMenu(x, y, text, act) {
+  closeHoldMenu();
+  document.body.insertAdjacentHTML('beforeend', `<div id="hold-menu"><button type="button">${icon('trash', 'sm')} ${esc(text)}</button></div>`);
+  const back = $('#hold-menu'), b = $('button', back), r = b.getBoundingClientRect();
+  b.style.left = `${clamp(x - r.width / 2, 10, innerWidth - r.width - 10)}px`;
+  b.style.top = `${clamp(y - r.height - 14, 10, innerHeight - r.height - 10)}px`;
+  back.addEventListener('pointerdown', (e) => { if (e.target === back) { e.preventDefault(); closeHoldMenu(); } });
+  b.addEventListener('click', () => { closeHoldMenu(); act(); });
+}
+window.addEventListener('scroll', closeHoldMenu, { passive: true });
+window.addEventListener('hashchange', closeHoldMenu);
+
+// While the phone keyboard is open, a dialog uses only the part of the screen above it.
+function fitDialog() {
+  const mb = $('#mb'), vv = window.visualViewport;
+  if (!mb || !vv) return;
+  const kb = vv.scale < 1.05 && document.documentElement.clientHeight - vv.height > 120;
+  mb.classList.toggle('kb', kb);
+  mb.style.top = kb ? `${vv.offsetTop}px` : '';
+  mb.style.height = kb ? `${vv.height}px` : '';
+  mb.style.bottom = kb ? 'auto' : '';
+  $$('.pick-row', mb).forEach((r) => r._place?.());
+}
+window.visualViewport?.addEventListener('resize', fitDialog);
+window.visualViewport?.addEventListener('scroll', fitDialog);
 
 // ------------------------------------------------------------------ OPEN ON PHONE (same Wi-Fi + PIN)
 function openPhone() {
@@ -1228,9 +1304,20 @@ function wirePickRow(row, name) {
     ul.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     ul.scrollTop = 0;
-    if (wasClosed) combo.scrollIntoView({ block: 'nearest' });
     mark(all ? shown.findIndex((x) => same(x, input.value.trim())) : shown.length ? 0 : -1);
+    place(wasClosed);
   };
+  // the field goes to the top of the form and the list fits between it and the keyboard
+  const place = (first) => {
+    if (ul.hidden) return;
+    const box = row.closest('.modal'), kb = !!row.closest('.kb');
+    ul.style.maxHeight = '';
+    if (!kb) { if (first) ul.scrollIntoView({ block: 'nearest' }); return; }
+    box.scrollTop += combo.getBoundingClientRect().top - box.getBoundingClientRect().top - 34;
+    const room = box.getBoundingClientRect().bottom - combo.getBoundingClientRect().bottom - 12;
+    ul.style.maxHeight = `${clamp(room, 96, 260)}px`;
+  };
+  row._place = place;
   const choose = (v) => { input.value = v; paintNew(); close(); };
   input.addEventListener('input', () => { paintNew(); open(false); });
   input.addEventListener('click', () => { if (ul.hidden) { open(true); input.select(); } });
@@ -1864,7 +1951,7 @@ if (!BE) setInterval(() => fetch('/api/ping', { cache: 'no-store' }).catch(() =>
 // new cases / files / ID photos: the laptop app looks at the folder every few seconds and refreshes itself
 let lastSig = '';
 // while something is being edited, the automatic renaming waits
-const isBusy = () => !!($('#mb') || S.labelEdit || V.el || currentView === 'compare');
+const isBusy = () => !!($('#mb') || $('#hold-menu') || S.labelEdit || V.el || currentView === 'compare');
 // the open case was renamed in the background: stay on it under its new name
 function followRenamed(map) {
   if (!map || currentView !== 'case' || !S.current || isBusy()) return;

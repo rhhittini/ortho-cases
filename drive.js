@@ -543,18 +543,44 @@
     saveData();
   }
   // ---- delete a case: the folder goes to the Google Drive trash, and from there off the laptop too
-  async function deleteCase(fo, password) {
+  async function checkPassword(password) {
     if (!D.names.del) { D.names._mtime = ''; await refresh(); }
     if (!D.names.del) throw new Error('Deleting is not set up on this phone yet. Open the laptop app once, let Google Drive sync, then try again.');
     const enc8 = new TextEncoder();
     const k = await crypto.subtle.importKey('raw', enc8.encode(String(password || '').trim()), 'PBKDF2', false, ['deriveBits']);
     const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc8.encode('ortho-cases-delete'), iterations: 100000 }, k, 256);
     const hex = [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    if (hex !== D.names.del) throw new Error('Wrong password. The case was not deleted.');
+    if (hex !== D.names.del) throw new Error('Wrong password. Nothing was deleted.');
+  }
+  const trash = (id) => g(`/drive/v3/files/${id}`, { method: 'PATCH', query: { fields: 'id,trashed' },
+    headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ trashed: true }) });
+  async function deleteImage(fo, name, password) { // one picture to the trash; its label goes, the rest is renumbered
+    await checkPassword(password);
+    fo = fresh(fo);
+    const f = (D.files[fo.id] || []).find((x) => x.name === name);
+    if (!f || !['image', 'raw', 'video', 'id'].includes(fileKind(f.name))) throw new Error('This image is no longer in the case.');
+    await trash(f.id);
+    WRITES++;
+    D.files[fo.id] = D.files[fo.id].filter((x) => x.id !== f.id);
+    FI = null;
+    saveData();
+    let note = '';
+    try {
+      const { file, data } = await readInfoFresh(fo);
+      for (const k of ['images', 'original_names']) {
+        if (data[k] && Object.hasOwn(data[k], name)) { delete data[k][name]; if (!Object.keys(data[k]).length) delete data[k]; }
+      }
+      for (const k of ['before', 'after']) if (data.compare?.[k] === name) delete data.compare[k];
+      if (file) await writeInfo(fo, file, data);
+      note = await updateCase(fo);
+    } catch (e) { note = `The image was deleted, but the case could not be updated (${e.message}).`; }
+    return { ...buildCase(fo, true), ...(note ? { note } : {}) };
+  }
+  async function deleteCase(fo, password) {
+    await checkPassword(password);
     const f = D.folders.find((x) => x.id === fo.id);
     if (!f || f.id === D.root.id) throw new Error('Case folder not found in Google Drive.');
-    await g(`/drive/v3/files/${f.id}`, { method: 'PATCH', query: { fields: 'id,trashed' },
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ trashed: true }) });
+    await trash(f.id);
     WRITES++;
     D.folders = D.folders.filter((x) => x.id !== f.id);
     delete D.files[f.id]; delete D.infos[f.id];
@@ -1100,6 +1126,11 @@
       const path = url.split('?')[0];
       if (path === '/api/case/save') { const fo = await caseOr404(url); return oneByOne(() => save(fresh(fo), body)); }
       if (path === '/api/case/delete') { const fo = await caseOr404(url); return oneByOne(() => deleteCase(fo, body.password)); }
+      if (path === '/api/case/delete-image') {
+        const fo = await caseOr404(url);
+        const name = new URL(url, location.href).searchParams.get('name') || '';
+        return oneByOne(() => deleteImage(fo, name, body.password));
+      }
       if (path === '/api/case/refresh') { // the "Update case" button
         const fo = await caseOr404(url);
         return oneByOne(async () => {

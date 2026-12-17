@@ -699,3 +699,18 @@ body.remote .pc-only { display: none !important; }
 .btn.primary.danger { background: var(--danger); border-color: var(--danger); }
 .del-field { margin: 14px 0 6px; }
 .masked { -webkit-text-security: disc; }
+
+/* hold a picture: small menu */
+.tile-media, .id-chip { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.tile-media img, .id-chip img { -webkit-touch-callout: none; -webkit-user-drag: none; }
+#hold-menu { position: fixed; inset: 0; z-index: 70; background: rgba(13, 30, 41, .28); touch-action: none; }
+#hold-menu button { position: absolute; display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 18px; border: 0; border-radius: 12px;
+  background: var(--surface); color: var(--danger); font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-lg); cursor: pointer; animation: pop .16s var(--ease); }
+.del-img { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+.del-img img { flex: none; width: 84px; height: 84px; object-fit: cover; border-radius: 10px; background: var(--ink); }
+.del-img .lead { margin: 0 !important; }
+
+/* keyboard open on a phone: the dialog sits above it, and any field can be scrolled to the top */
+.modal-back.kb { padding-top: 6px; padding-bottom: 6px; }
+.modal-back.kb .modal { max-height: 100%; }
+.modal-back.kb #edit-form::after { content: ''; display: block; height: 60vh; }
