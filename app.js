@@ -34,7 +34,8 @@ const api = BE ? BE.api : serverApi;
 
 const thumbUrl = (key, name, mtime, s = 480) => (BE ? BE.thumbUrl(key, name, s)
   : `/thumb?key=${enc(key)}&name=${enc(name)}&s=${s}&v=${mtime || 0}`);
-const viewUrl = (key, f) => (f.kind === 'raw' ? '/preview' : '/file') + `?key=${enc(key)}&name=${enc(f.name)}&v=${f.mtime || 0}`;
+const TOUCH = matchMedia('(pointer: coarse)').matches; // phones / tablets: never the full-size original (memory)
+const viewUrl = (key, f) => (TOUCH && f.kind === 'image') ? thumbUrl(key, f.name, f.mtime, 2600) : (f.kind === 'raw' ? '/preview' : '/file') + `?key=${enc(key)}&name=${enc(f.name)}&v=${f.mtime || 0}`;
 // big image for the viewer / compare panes (phone: loaded from Drive, sharp version swapped in when ready)
 function loadBig(img, key, f, onUpgrade) {
   if (!BE) { img.src = viewUrl(key, f); return; }
@@ -1480,6 +1481,7 @@ function openEdit(c) {
 }
 
 // ------------------------------------------------------------------ PAN / ZOOM
+const MAX_ZOOM = BE || TOUCH ? 8 : 16;
 class PanZoom {
   constructor(vp, img, { onChange, onSwipe } = {}) {
     Object.assign(this, { vp, img, onChange, onSwipe, s: 1, x: 0, y: 0, rot: 0, b: 1, c: 1, inv: 0 });
@@ -1497,13 +1499,16 @@ class PanZoom {
     return Math.max(0.01, Math.min((r.width - 32) / iw, (r.height - 32) / ih));
   }
   apply(silent = false) {
-    const f = this.fit * this.s;
-    this.img.style.transform = `translate(-50%,-50%) translate(${this.x}px,${this.y}px) rotate(${this.rot}deg) scale(${f})`;
-    this.img.style.filter = `brightness(${this.b}) contrast(${this.c}) invert(${this.inv})`;
+    // the picture is laid out at screen size and only scaled by the zoom: laid out at its own size (8000 px),
+    // the browser would keep a huge layer in memory and a phone restarts the app
+    const st = this.img.style, w = `${(this.img.naturalWidth || 1) * this.fit}px`;
+    if (st.width !== w) { st.width = w; st.height = 'auto'; }
+    st.transform = `translate(-50%,-50%) translate(${this.x}px,${this.y}px) rotate(${this.rot}deg) scale(${this.s})`;
+    st.filter = this.b === 1 && this.c === 1 && !this.inv ? 'none' : `brightness(${this.b}) contrast(${this.c}) invert(${this.inv})`;
     if (!silent) this.onChange?.(this);
   }
   zoomAt(factor, cx = 0, cy = 0) {
-    const s2 = clamp(this.s * factor, 0.25, 16);
+    const s2 = clamp(this.s * factor, 0.25, MAX_ZOOM);
     const k = s2 / this.s;
     this.x = cx - (cx - this.x) * k;
     this.y = cy - (cy - this.y) * k;
@@ -1554,7 +1559,7 @@ class PanZoom {
         const m = mid();
         const r = vp.getBoundingClientRect();
         const cx = m.x - r.left - r.width / 2, cy = m.y - r.top - r.height / 2;
-        const s2 = clamp(pinch.s * (m.d / pinch.d), 0.25, 16);
+        const s2 = clamp(pinch.s * (m.d / pinch.d), 0.25, MAX_ZOOM);
         const k = s2 / pinch.s;
         this.s = s2;
         this.x = cx - (pinch.cx - pinch.x) * k;

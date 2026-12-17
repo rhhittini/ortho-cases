@@ -864,7 +864,6 @@
       method: 'PATCH', query: { uploadType: 'media', fields: FILE_FIELDS }, headers: { 'Content-Type': type }, body: out });
     Object.assign(f, meta, { name: f.name });
     for (const k of [...URLS.keys()]) if (k.startsWith(f.id + '~')) URLS.delete(k);
-    ORIG.delete(f.id);
     FI = null;
     saveData();
   }
@@ -948,7 +947,13 @@
   }
   const cacheKey = (f, px) => `${location.origin}/__moc_media/${f.id}/${encodeURIComponent(f.modifiedTime)}/${px}`;
 
-  async function shrink(blob, px) {
+  let shrinking = Promise.resolve();
+  const shrink = (blob, px) => { // one at a time: each opens a full-size photo for a moment
+    const p = shrinking.then(() => shrinkNow(blob, px));
+    shrinking = p.catch(() => {});
+    return p;
+  };
+  async function shrinkNow(blob, px) {
     const url = URL.createObjectURL(blob);
     try {
       const im = new Image();
@@ -1007,14 +1012,27 @@
     INFLIGHT.set(id, p);
     try { const u = await p; URLS.set(id, u); return u; } finally { INFLIGHT.delete(id); }
   }
-  const ORIG = new Map(); // a few full-size photos kept in memory for the viewer
-  async function originalSrc(f) {
-    if (ORIG.has(f.id)) return ORIG.get(f.id);
-    const blob = await g(`/drive/v3/files/${f.id}`, { query: { alt: 'media' }, as: 'blob' });
-    const u = URL.createObjectURL(blob);
-    ORIG.set(f.id, u);
-    if (ORIG.size > 6) { const [k, v] = ORIG.entries().next().value; URL.revokeObjectURL(v); ORIG.delete(k); }
-    return u;
+  // The viewer / compare never open the original: a 48-megapixel photo needs about 200 MB once decoded, and two of
+  // them make the phone close and restart the app. 2600 px stays sharp when zoomed.
+  const SHARP = 2600;
+  const longSide = (src) => new Promise((res) => {
+    const im = new Image();
+    im.onload = () => res(Math.max(im.naturalWidth, im.naturalHeight));
+    im.onerror = () => res(0);
+    im.src = src;
+  });
+  async function sharpSrc(f) {
+    const u = await thumbSrc(f, SHARP);
+    const n = await longSide(u);
+    if (n > 1600) return u;
+    // Drive gave a smaller copy than asked for, of a big photo: make the sharp one here, once, and keep it
+    if (Media.mode === 'orig' || !BROWSER_IMG.test(f.mimeType || '') || (+f.size || 0) < 1200000) return null;
+    const blob = await shrink(await g(`/drive/v3/files/${f.id}`, { query: { alt: 'media' }, as: 'blob' }), SHARP);
+    const cache = await mediaCache();
+    if (cache) cache.put(cacheKey(f, SHARP), new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })).catch(() => {});
+    const made = URL.createObjectURL(blob);
+    URLS.set(`${f.id}~${SHARP}`, made);
+    return made;
   }
 
   // load placeholders when they come near the screen (4 at a time)
@@ -1189,11 +1207,8 @@
       if (!file) throw new Error('file not found');
       img.dataset.moc = file.id;
       img.src = await thumbSrc(file, 1600);
-      const big = BROWSER_IMG.test(file.mimeType || '') && (+file.size || 0) < 30e6;
-      if (!big) return;
-      const u = await originalSrc(file).catch(() => null);
+      const u = await sharpSrc(file).catch(() => null);
       if (!u || !img.isConnected || img.dataset.moc !== file.id) return;
-      if (!(await imgLoads(u))) return;
       img.addEventListener('load', () => onUpgrade?.(), { once: true });
       img.src = u;
     },
