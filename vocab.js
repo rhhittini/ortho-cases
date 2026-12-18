@@ -314,6 +314,42 @@ window.MOC_VOCAB = {
   [
    "Intertrochanteric",
    "IT"
+  ],
+  [
+   "Subtrochanteric",
+   "Subtroch"
+  ],
+  [
+   "Bipolar hemiarthroplasty",
+   "Bipolar HA"
+  ],
+  [
+   "Distal radius",
+   "DR"
+  ],
+  [
+   "Forearm both bone",
+   "Forearm BB"
+  ],
+  [
+   "Tibial plateau",
+   "TP"
+  ],
+  [
+   "Closed reduction",
+   "CR"
+  ],
+  [
+   "Radial head replacement",
+   "RH replacement"
+  ],
+  [
+   "Supracondylar",
+   "SC"
+  ],
+  [
+   "fracture",
+   "Fx"
   ]
  ]
 };

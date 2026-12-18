@@ -256,7 +256,9 @@
   // short forms in folder names only (SHORT_NAMES in server.py): NOF, IT ...
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const shortenNames = (t) => (VOC.short_names || []).reduce((s, [full, short]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${reEsc(full)}(?![\\p{L}\\p{N}_])`, 'giu'), short), t);
-  const expandNames = (t) => (VOC.short_names || []).reduce((s, [full, short]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_-])${reEsc(short)}(?![\\p{L}\\p{N}_-])`, 'gu'), full), t);
+  const expandNames = (t) => t.split(' + ').map((item) => (VOC.short_names || []).reduce((s, [full, short]) =>
+    s.replace(new RegExp(`(?<![\\p{L}\\p{N}_-])${reEsc(short)}(?![\\p{L}\\p{N}_-])`, 'gu'),
+      (_, at) => (at === 0 ? full[0].toUpperCase() : full[0].toLowerCase()) + full.slice(1)), item)).join(' + ');
   function parseFolderName(name) {
     const m = /^\s*(?:(\d{4})[.\-_ ](\d{1,2})[.\-_ ](\d{1,2}))?\s*(?:-\s*)?(.*?)\s*(?:-\s*(\d{6,}))?\s*$/.exec(name);
     const out = { date: '', diagnosis: '', procedure: name.trim(), patient_id: '' };
