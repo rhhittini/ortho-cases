@@ -305,5 +305,15 @@ window.MOC_VOCAB = {
   "fracture_xray",
   "fracture_ct",
   "ct_3d"
+ ],
+ "short_names": [
+  [
+   "Neck of femur",
+   "NOF"
+  ],
+  [
+   "Intertrochanteric",
+   "IT"
+  ]
  ]
 };

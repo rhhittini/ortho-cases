@@ -253,6 +253,10 @@
     return 'Other';
   }
   const ID_PREFIX = /^\s*\d{6,}\s*-\s*/;
+  // short forms in folder names only (SHORT_NAMES in server.py): NOF, IT ...
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const shortenNames = (t) => (VOC.short_names || []).reduce((s, [full, short]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${reEsc(full)}(?![\\p{L}\\p{N}_])`, 'giu'), short), t);
+  const expandNames = (t) => (VOC.short_names || []).reduce((s, [full, short]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_-])${reEsc(short)}(?![\\p{L}\\p{N}_-])`, 'gu'), full), t);
   function parseFolderName(name) {
     const m = /^\s*(?:(\d{4})[.\-_ ](\d{1,2})[.\-_ ](\d{1,2}))?\s*(?:-\s*)?(.*?)\s*(?:-\s*(\d{6,}))?\s*$/.exec(name);
     const out = { date: '', diagnosis: '', procedure: name.trim(), patient_id: '' };
@@ -263,6 +267,7 @@
     if (cut > 0) { out.diagnosis = middle.slice(0, cut).trim(); middle = middle.slice(cut + 3).trim(); }
     out.procedure = middle || name.trim();
     out.patient_id = m[5] || '';
+    out.diagnosis = expandNames(out.diagnosis); out.procedure = expandNames(out.procedure);
     return out;
   }
   function fileKind(name) {
@@ -597,7 +602,7 @@
 
   // ---- standard names, same rules as rename_plan / standardize in server.py
   const namePart = (t) => {
-    let items = cleanPart(t).split(' + '); // several diagnoses / procedures: whole ones only, as in server.py
+    let items = shortenNames(cleanPart(t)).split(' + '); // several diagnoses / procedures: whole ones only, as in server.py
     while (items.length > 1 && items.join(' + ').length > 60) items = items.slice(0, -1);
     return items.join(' + ').slice(0, 80);
   };
