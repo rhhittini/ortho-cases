@@ -861,8 +861,8 @@ function paintGallery() {
     const f = c.files.find((x) => x.name === name);
     if (!S.labelEdit) onHold($('.tile-media', t), (x, y) => holdMenu(x, y, f.kind === 'video' ? 'Delete this video' : 'Delete this image', () => openDeleteImage(c, f, f.label)));
     $('.tile-media', t).addEventListener('click', () => {
-      const idx = c.files.findIndex((f) => f.name === name);
-      openViewer(c.key, c.files, idx);
+      const shown = $$('.tile', g).map((x) => c.files.find((f) => f.name === x.dataset.name)).filter(Boolean);
+      openViewer(c.key, shown, shown.findIndex((f) => f.name === name));
     });
     $$('.tile-actions button', t).forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1523,11 +1523,13 @@ class PanZoom {
   }
   _bind() {
     const vp = this.vp;
+    this.ac = new AbortController();
+    const signal = this.ac.signal;
     vp.addEventListener('wheel', (e) => {
       e.preventDefault();
       const [cx, cy] = this.center(e);
       this.zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), cx, cy);
-    }, { passive: false });
+    }, { passive: false, signal });
     // one finger / mouse = pan, two fingers = pinch-zoom, double-tap / double-click = zoom toggle,
     // swipe left/right when not zoomed = next / previous image (if onSwipe given)
     const pts = new Map();
@@ -1551,7 +1553,7 @@ class PanZoom {
       vp.classList.add('dragging');
       if (pts.size === 2) startPinch();
       else if (pts.size === 1) drag = { x: e.clientX, y: e.clientY, ox: this.x, oy: this.y, moved: false, t: Date.now(), touch: e.pointerType !== 'mouse' };
-    });
+    }, { signal });
     vp.addEventListener('pointermove', (e) => {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1578,7 +1580,7 @@ class PanZoom {
       this.x = drag.ox + dx;
       this.y = drag.oy + dy;
       this.apply();
-    });
+    }, { signal });
     const end = (e) => {
       pts.delete(e.pointerId);
       if (pinch) {
@@ -1605,11 +1607,11 @@ class PanZoom {
         } else lastTap = { t: Date.now(), x: e.clientX, y: e.clientY };
       }
     };
-    vp.addEventListener('pointerup', end);
-    vp.addEventListener('pointercancel', end);
-    vp.addEventListener('dblclick', (e) => { if (Date.now() - lastToggle > 600) toggle(e); });
+    vp.addEventListener('pointerup', end, { signal });
+    vp.addEventListener('pointercancel', end, { signal });
+    vp.addEventListener('dblclick', (e) => { if (Date.now() - lastToggle > 600) toggle(e); }, { signal });
   }
-  destroy() { this.ro.disconnect(); }
+  destroy() { this.ro.disconnect(); this.ac.abort(); }
 }
 
 // ------------------------------------------------------------------ VIEWER (single image)
